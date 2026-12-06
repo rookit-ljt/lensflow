@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .db_models import (
     AgentApprovalStatus,
@@ -158,6 +158,17 @@ class GenerationCreate(BaseModel):
     temperature: float = Field(default=0.7, ge=0, le=2)
     max_tokens: int = Field(default=1200, ge=1, le=32_000)
     parameters: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("parameters")
+    @classmethod
+    def validate_parameters(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if "count" in value and value["count"] is not None:
+            raw_count = value["count"]
+            if isinstance(raw_count, bool) or not isinstance(raw_count, int):
+                raise ValueError("生成数量 count 必须为整数")
+            if not 1 <= raw_count <= 16:
+                raise ValueError("单次生成数量 count 必须在 1 到 16 之间")
+        return value
 
 
 class GenerationRead(BaseModel):

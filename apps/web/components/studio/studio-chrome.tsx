@@ -124,7 +124,7 @@ export function StudioHeader({
         </Badge>
         <Tooltip>
           <TooltipTrigger
-            render={<Button className="header-icon-button header-secondary-action" type="button" variant="outline" size="icon" onClick={onReload} />}
+            render={<Button className="header-icon-button header-secondary-action" type="button" variant="outline" size="icon" aria-label="重新读取项目与工作流" onClick={onReload} />}
           >
             <RefreshCw />
           </TooltipTrigger>
@@ -148,7 +148,7 @@ export function StudioHeader({
                   onClick={() => onCreditsOpenChange(true)}
                   aria-label="查看积分中心"
                 >
-                  <Sparkles className="size-3.5 text-amber-400" />
+                  <Sparkles className="size-3.5 text-[var(--color-accent)]" />
                   <span>{wallet ? `${wallet.balance} 积分` : "积分"}</span>
                 </Button>
               }

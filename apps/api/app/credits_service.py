@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from .db_models import CreditCardCode, CreditTransaction, User, UserWallet
@@ -88,8 +88,16 @@ def calculate_generation_cost(
         return 1
 
     if kind == "image":
-        count = max(1, int(params.get("count", 1) or 1))
-        resolution = str(params.get("resolution", "1K") or "1K")
+        raw_count = params.get("count", 1)
+        if isinstance(raw_count, bool) or not isinstance(raw_count, int | float):
+            try:
+                parsed_count = int(raw_count) if raw_count is not None else 1
+            except (TypeError, ValueError):
+                parsed_count = 1
+        else:
+            parsed_count = int(raw_count)
+        count = max(1, parsed_count)
+        resolution = str(params.get("resolution") or params.get("size") or "1K")
         has_ref = bool(params.get("uploaded_assets") or params.get("context_source_node_ids"))
         base = 2
         if "2K" in resolution:
@@ -147,6 +155,14 @@ def get_or_create_wallet(session: Session, user: User) -> UserWallet:
     return wallet
 
 
+def _load_wallet_for_update(session: Session, user_id: uuid.UUID) -> UserWallet | None:
+    statement = select(UserWallet).where(UserWallet.user_id == user_id)
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name != "sqlite":
+        statement = statement.with_for_update()
+    return session.scalar(statement)
+
+
 def freeze_credits(
     session: Session,
     user: User,
@@ -158,34 +174,56 @@ def freeze_credits(
     if amount <= 0:
         return True
 
-    wallet = get_or_create_wallet(session, user)
-    if wallet.balance < amount:
-        raise InsufficientCreditsError(needed=amount, available=wallet.balance)
-
-    wallet.balance -= amount
-    wallet.frozen += amount
     idempotency_key = f"{user.id}:{biz_type}:{biz_id}:freeze"
-
     existing_tx = session.scalar(
         select(CreditTransaction).where(CreditTransaction.idempotency_key == idempotency_key)
     )
     if existing_tx is not None:
         return True
 
-    tx = CreditTransaction(
-        user_id=user.id,
-        wallet_id=wallet.id,
-        amount=-amount,
-        balance_after=wallet.balance,
-        type="freeze",
-        biz_type=biz_type,
-        biz_id=biz_id,
-        idempotency_key=idempotency_key,
-        description=description,
-    )
-    session.add(tx)
-    session.flush()
-    return True
+    get_or_create_wallet(session, user)
+    for _ in range(3):
+        wallet = _load_wallet_for_update(session, user.id)
+        if wallet is None:
+            raise InsufficientCreditsError(needed=amount, available=0)
+        if wallet.balance < amount:
+            raise InsufficientCreditsError(needed=amount, available=wallet.balance)
+
+        updated = session.execute(
+            update(UserWallet)
+            .where(
+                UserWallet.id == wallet.id,
+                UserWallet.version == wallet.version,
+                UserWallet.balance >= amount,
+            )
+            .values(
+                balance=UserWallet.balance - amount,
+                frozen=UserWallet.frozen + amount,
+                version=UserWallet.version + 1,
+            )
+        )
+        if updated.rowcount == 1:
+            session.expire(wallet)
+            refreshed = session.get(UserWallet, wallet.id)
+            assert refreshed is not None
+            tx = CreditTransaction(
+                user_id=user.id,
+                wallet_id=refreshed.id,
+                amount=-amount,
+                balance_after=refreshed.balance,
+                type="freeze",
+                biz_type=biz_type,
+                biz_id=biz_id,
+                idempotency_key=idempotency_key,
+                description=description,
+            )
+            session.add(tx)
+            session.flush()
+            return True
+        session.expire(wallet)
+
+    latest = session.scalar(select(UserWallet).where(UserWallet.user_id == user.id))
+    raise InsufficientCreditsError(needed=amount, available=latest.balance if latest else 0)
 
 
 def settle_credits(
@@ -199,34 +237,53 @@ def settle_credits(
     if amount <= 0:
         return True
 
-    wallet = session.scalar(select(UserWallet).where(UserWallet.user_id == user_id))
-    if wallet is None:
-        return False
-
-    wallet.frozen = max(0, wallet.frozen - amount)
-    wallet.total_spent += amount
     idempotency_key = f"{user_id}:{biz_type}:{biz_id}:consume"
-
-    existing_tx = session.scalar(
+    refund_key = f"{user_id}:{biz_type}:{biz_id}:refund"
+    existing_consume = session.scalar(
         select(CreditTransaction).where(CreditTransaction.idempotency_key == idempotency_key)
     )
-    if existing_tx is not None:
+    if existing_consume is not None:
         return True
-
-    tx = CreditTransaction(
-        user_id=user_id,
-        wallet_id=wallet.id,
-        amount=-amount,
-        balance_after=wallet.balance,
-        type="consume",
-        biz_type=biz_type,
-        biz_id=biz_id,
-        idempotency_key=idempotency_key,
-        description=description,
+    existing_refund = session.scalar(
+        select(CreditTransaction).where(CreditTransaction.idempotency_key == refund_key)
     )
-    session.add(tx)
-    session.flush()
-    return True
+    if existing_refund is not None:
+        return False
+
+    for _ in range(3):
+        wallet = _load_wallet_for_update(session, user_id)
+        if wallet is None:
+            return False
+        deduct_frozen = min(wallet.frozen, amount)
+        updated = session.execute(
+            update(UserWallet)
+            .where(UserWallet.id == wallet.id, UserWallet.version == wallet.version)
+            .values(
+                frozen=UserWallet.frozen - deduct_frozen,
+                total_spent=UserWallet.total_spent + amount,
+                version=UserWallet.version + 1,
+            )
+        )
+        if updated.rowcount == 1:
+            session.expire(wallet)
+            refreshed = session.get(UserWallet, wallet.id)
+            assert refreshed is not None
+            tx = CreditTransaction(
+                user_id=user_id,
+                wallet_id=refreshed.id,
+                amount=-amount,
+                balance_after=refreshed.balance,
+                type="consume",
+                biz_type=biz_type,
+                biz_id=biz_id,
+                idempotency_key=idempotency_key,
+                description=description,
+            )
+            session.add(tx)
+            session.flush()
+            return True
+        session.expire(wallet)
+    return False
 
 
 def refund_credits(
@@ -240,34 +297,53 @@ def refund_credits(
     if amount <= 0:
         return True
 
-    wallet = session.scalar(select(UserWallet).where(UserWallet.user_id == user_id))
-    if wallet is None:
-        return False
-
-    wallet.frozen = max(0, wallet.frozen - amount)
-    wallet.balance += amount
     idempotency_key = f"{user_id}:{biz_type}:{biz_id}:refund"
-
-    existing_tx = session.scalar(
+    consume_key = f"{user_id}:{biz_type}:{biz_id}:consume"
+    existing_refund = session.scalar(
         select(CreditTransaction).where(CreditTransaction.idempotency_key == idempotency_key)
     )
-    if existing_tx is not None:
+    if existing_refund is not None:
         return True
-
-    tx = CreditTransaction(
-        user_id=user_id,
-        wallet_id=wallet.id,
-        amount=amount,
-        balance_after=wallet.balance,
-        type="refund",
-        biz_type=biz_type,
-        biz_id=biz_id,
-        idempotency_key=idempotency_key,
-        description=description,
+    existing_consume = session.scalar(
+        select(CreditTransaction).where(CreditTransaction.idempotency_key == consume_key)
     )
-    session.add(tx)
-    session.flush()
-    return True
+    if existing_consume is not None:
+        return False
+
+    for _ in range(3):
+        wallet = _load_wallet_for_update(session, user_id)
+        if wallet is None:
+            return False
+        deduct_frozen = min(wallet.frozen, amount)
+        updated = session.execute(
+            update(UserWallet)
+            .where(UserWallet.id == wallet.id, UserWallet.version == wallet.version)
+            .values(
+                frozen=UserWallet.frozen - deduct_frozen,
+                balance=UserWallet.balance + amount,
+                version=UserWallet.version + 1,
+            )
+        )
+        if updated.rowcount == 1:
+            session.expire(wallet)
+            refreshed = session.get(UserWallet, wallet.id)
+            assert refreshed is not None
+            tx = CreditTransaction(
+                user_id=user_id,
+                wallet_id=refreshed.id,
+                amount=amount,
+                balance_after=refreshed.balance,
+                type="refund",
+                biz_type=biz_type,
+                biz_id=biz_id,
+                idempotency_key=idempotency_key,
+                description=description,
+            )
+            session.add(tx)
+            session.flush()
+            return True
+        session.expire(wallet)
+    return False
 
 
 def redeem_code(session: Session, user: User, code: str) -> int:
@@ -284,28 +360,53 @@ def redeem_code(session: Session, user: User, code: str) -> int:
         if expires_at <= datetime.now(UTC):
             raise HTTPException(status_code=400, detail="该兑换码已过期")
 
-    wallet = get_or_create_wallet(session, user)
-    wallet.balance += card.credits
-    wallet.total_earned += card.credits
-
-    card.is_redeemed = True
-    card.redeemed_by_user_id = user.id
-    card.redeemed_at = datetime.now(UTC)
-
-    tx = CreditTransaction(
-        user_id=user.id,
-        wallet_id=wallet.id,
-        amount=card.credits,
-        balance_after=wallet.balance,
-        type="redeem",
-        biz_type="code",
-        biz_id=str(card.id),
-        idempotency_key=f"{user.id}:code:{card.id}:redeem",
-        description=f"卡密兑换充值: {card.code} (+{card.credits} 积分)",
+    now = datetime.now(UTC)
+    claimed = session.execute(
+        update(CreditCardCode)
+        .where(CreditCardCode.id == card.id, CreditCardCode.is_redeemed.is_(False))
+        .values(
+            is_redeemed=True,
+            redeemed_by_user_id=user.id,
+            redeemed_at=now,
+        )
     )
-    session.add(tx)
-    session.flush()
-    return card.credits
+    if claimed.rowcount != 1:
+        raise HTTPException(status_code=400, detail="该兑换码已被使用过")
+
+    get_or_create_wallet(session, user)
+    for _ in range(3):
+        wallet = _load_wallet_for_update(session, user.id)
+        if wallet is None:
+            raise HTTPException(status_code=500, detail="钱包状态异常")
+        updated = session.execute(
+            update(UserWallet)
+            .where(UserWallet.id == wallet.id, UserWallet.version == wallet.version)
+            .values(
+                balance=UserWallet.balance + card.credits,
+                total_earned=UserWallet.total_earned + card.credits,
+                version=UserWallet.version + 1,
+            )
+        )
+        if updated.rowcount == 1:
+            session.expire(wallet)
+            refreshed = session.get(UserWallet, wallet.id)
+            assert refreshed is not None
+            tx = CreditTransaction(
+                user_id=user.id,
+                wallet_id=refreshed.id,
+                amount=card.credits,
+                balance_after=refreshed.balance,
+                type="redeem",
+                biz_type="code",
+                biz_id=str(card.id),
+                idempotency_key=f"{user.id}:code:{card.id}:redeem",
+                description=f"卡密兑换充值: {card.code} (+{card.credits} 积分)",
+            )
+            session.add(tx)
+            session.flush()
+            return card.credits
+        session.expire(wallet)
+    raise HTTPException(status_code=409, detail="钱包并发更新冲突，请重试")
 
 
 def grant_credits(

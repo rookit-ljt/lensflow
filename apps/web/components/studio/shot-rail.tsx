@@ -28,7 +28,7 @@ export function ShotRail({
   return (
     <aside className={`shot-rail ${open ? "is-open" : ""}`} aria-label="镜头列表">
       <div className="panel-heading">
-        <div><span className="kicker">SHOTS</span><h2>镜头</h2></div>
+        <div><h2>镜头列表</h2></div>
         <div className="panel-heading__actions">
           <Button variant="ghost" size="icon" aria-label="新增镜头" type="button" onClick={onAddShot}><Plus /></Button>
           <Button variant="ghost" size="icon" aria-label="关闭镜头列表" type="button" onClick={onClose}><X /></Button>
@@ -45,7 +45,7 @@ export function ShotRail({
               onClick={() => onSelectShot(shot.id)}
             >
               <span className="shot-card__number">{String(shot.sequence_number).padStart(2, "0")}</span>
-              <span className="shot-card__copy"><strong>{shot.title}</strong><small>{shot.duration_seconds}.0 SEC · DB</small></span>
+              <span className="shot-card__copy"><strong>{shot.title}</strong><small>{shot.duration_seconds}s</small></span>
               <span className="shot-card__signal" aria-hidden="true" />
             </Button>
           ))}

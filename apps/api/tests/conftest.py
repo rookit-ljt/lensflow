@@ -5,12 +5,21 @@ from contextlib import contextmanager
 
 os.environ["DATABASE_URL"] = "sqlite://"
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.database import SessionLocal
 from app.db_models import User
 from app.main import app
+from app.rate_limit import reset_rate_limiter
+
+
+@pytest.fixture(autouse=True)
+def _clear_rate_limiter() -> Iterator[None]:
+    reset_rate_limiter()
+    yield
+    reset_rate_limiter()
 
 
 @contextmanager

@@ -35,6 +35,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { ProjectAsset } from "@/lib/api";
+import { useDialogA11y } from "@/lib/use-dialog-a11y";
 
 export type AspectRatioPreset = "free" | "16:9" | "9:16" | "1:1" | "4:3" | "3:4" | "21:9";
 
@@ -354,7 +355,7 @@ export function ImageEditorDialog({
     initialCrop: CropRect;
   } | null>(null);
 
-  const startDrag = (handle: string, e: React.MouseEvent) => {
+  const startDrag = (handle: string, e: React.PointerEvent) => {
     e.preventDefault();
     e.stopPropagation();
     dragRef.current = {
@@ -364,7 +365,7 @@ export function ImageEditorDialog({
       initialCrop: { ...crop },
     };
 
-    const onMouseMove = (moveEv: MouseEvent) => {
+    const onPointerMove = (moveEv: PointerEvent) => {
       if (!dragRef.current || !containerRef.current) return;
       const { handle: curHandle, startX, startY, initialCrop } = dragRef.current;
       const rect = containerRef.current.getBoundingClientRect();
@@ -424,14 +425,16 @@ export function ImageEditorDialog({
       }
     };
 
-    const onMouseUp = () => {
+    const onPointerUp = () => {
       dragRef.current = null;
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
     };
 
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
   };
 
   // 生成裁切并经过所有效果处理的高清图片 Canvas
@@ -627,6 +630,12 @@ export function ImageEditorDialog({
     }
   };
 
+  const dialogRef = useDialogA11y({
+    open,
+    onClose: () => onOpenChange(false),
+    disabled: Boolean(savingAction),
+  });
+
   if (!open) return null;
 
   // 计算当前裁剪框像素尺寸
@@ -635,26 +644,36 @@ export function ImageEditorDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/80 p-4 backdrop-blur-md animate-in fade-in duration-200"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--color-scrim)] p-4 backdrop-blur-md animate-in fade-in duration-200"
       role="dialog"
       aria-modal="true"
       aria-label="图片编辑工作台"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !savingAction) {
+          onOpenChange(false);
+        }
+      }}
     >
-      <Card className="flex flex-col w-full max-w-6xl h-[90vh] border-white/10 bg-zinc-950/95 text-zinc-100 shadow-2xl shadow-black/80 overflow-hidden">
+      <Card
+        className="flex flex-col w-full max-w-6xl h-[90vh] border-[var(--color-rule)] bg-[var(--color-sheet)] text-[var(--color-ink)] shadow-[var(--shadow-modal)] overflow-hidden"
+        onClick={(event) => event.stopPropagation()}
+      >
         {/* 顶部标题与控制 */}
-        <header className="flex items-center justify-between border-b border-white/10 px-6 py-3.5 bg-zinc-900/60">
+        <header className="flex items-center justify-between border-b border-[var(--color-rule)] px-6 py-3.5 bg-[var(--color-paper-2)]">
           <div className="flex items-center gap-3">
-            <div className="flex items-center justify-center size-8 rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+            <div className="flex items-center justify-center size-8 rounded-lg bg-[var(--color-accent-soft)] text-[var(--color-accent)] border border-[var(--color-rule)]">
               <Crop className="size-4" />
             </div>
             <div>
-              <h2 className="text-base font-semibold tracking-tight flex items-center gap-2">
+              <h2 className="text-base font-semibold tracking-tight flex items-center gap-2 text-[var(--color-ink)]">
                 图片编辑与预处理
-                <Badge variant="outline" className="text-xs font-normal border-white/10 text-zinc-400">
+                <Badge variant="outline" className="text-xs font-normal border-[var(--color-rule)] text-[var(--color-muted)]">
                   {transformedSize.width} × {transformedSize.height}
                 </Badge>
               </h2>
-              <p className="text-xs text-zinc-400 truncate max-w-md">{title}</p>
+              <p className="text-xs text-[var(--color-muted)] truncate max-w-md">{title}</p>
             </div>
           </div>
 
@@ -663,7 +682,7 @@ export function ImageEditorDialog({
               variant="ghost"
               size="sm"
               onClick={handleReset}
-              className="text-zinc-400 hover:text-zinc-100 text-xs"
+              className="text-[var(--color-muted)] hover:text-[var(--color-ink)] text-xs"
               title="重置所有编辑"
             >
               <RotateCcw className="size-3.5 mr-1" />
@@ -673,10 +692,10 @@ export function ImageEditorDialog({
               variant="outline"
               size="sm"
               onClick={handleDownload}
-              className={`border-white/10 text-xs transition-colors ${
+              className={`border-[var(--color-rule)] text-xs transition-colors ${
                 isDownloaded
-                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
-                  : "text-zinc-200 hover:text-white"
+                  ? "border-[var(--color-success)] bg-[var(--color-success-soft)] text-[var(--color-success)]"
+                  : "text-[var(--color-ink-2)] hover:text-[var(--color-ink)]"
               }`}
             >
               {isDownloaded ? (
@@ -690,7 +709,7 @@ export function ImageEditorDialog({
               variant="ghost"
               size="icon-sm"
               onClick={() => onOpenChange(false)}
-              className="text-zinc-400 hover:text-zinc-100"
+              className="text-[var(--color-muted)] hover:text-[var(--color-ink)]"
               aria-label="关闭编辑器"
             >
               <X className="size-4" />
@@ -702,8 +721,8 @@ export function ImageEditorDialog({
           <div
             className={`px-6 py-2 text-xs flex items-center justify-between border-b ${
               feedback.type === "success"
-                ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/20"
-                : "bg-red-500/10 text-red-300 border-red-500/20"
+                ? "bg-[var(--color-success-soft)] text-[var(--color-success)] border-[var(--color-success)]"
+                : "bg-[var(--color-error-soft)] text-[var(--color-error)] border-[var(--color-error)]"
             }`}
           >
             <span>{feedback.text}</span>
@@ -718,32 +737,32 @@ export function ImageEditorDialog({
         )}
 
         {/* 主编辑工作区 */}
-        <div className="flex flex-1 min-h-0 divide-x divide-white/10">
+        <div className="flex flex-1 min-h-0 divide-x divide-[var(--color-rule)]">
           {/* 左侧/中间：图片交互裁剪区 */}
-          <div className="flex-1 flex flex-col min-w-0 bg-zinc-950/70 p-6 select-none relative">
+          <div className="flex-1 flex flex-col min-w-0 bg-[var(--color-paper)] p-6 select-none relative">
             {/* 画布主视口容器 */}
             <div
               ref={containerRef}
-              className="flex-1 flex items-center justify-center relative overflow-hidden rounded-xl border border-white/10 bg-[#121214] shadow-inner"
+              className="flex-1 flex items-center justify-center relative overflow-hidden rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] shadow-inner"
               style={{
                 backgroundImage: `
-                  linear-gradient(45deg, #1c1c1f 25%, transparent 25%),
-                  linear-gradient(-45deg, #1c1c1f 25%, transparent 25%),
-                  linear-gradient(45deg, transparent 75%, #1c1c1f 75%),
-                  linear-gradient(-45deg, transparent 75%, #1c1c1f 75%)
+                  linear-gradient(45deg, var(--color-paper-3) 25%, transparent 25%),
+                  linear-gradient(-45deg, var(--color-paper-3) 25%, transparent 25%),
+                  linear-gradient(45deg, transparent 75%, var(--color-paper-3) 75%),
+                  linear-gradient(-45deg, transparent 75%, var(--color-paper-3) 75%)
                 `,
                 backgroundSize: "20px 20px",
                 backgroundPosition: "0 0, 0 10px, 10px -10px, -10px 0px",
               }}
             >
               {loadError ? (
-                <div className="text-center p-6 text-red-400 text-sm max-w-sm">
+                <div className="text-center p-6 text-[var(--color-error)] text-sm max-w-sm">
                   <p>{loadError}</p>
                 </div>
               ) : !imageLoaded ? (
-                <div className="flex flex-col items-center gap-2 text-zinc-400">
-                  <LoaderCircle className="size-6 animate-spin text-indigo-400" />
-                  <span className="text-xs">加载高清素材中...</span>
+                <div className="flex flex-col items-center gap-2 text-[var(--color-muted)]">
+                  <LoaderCircle className="size-6 animate-spin text-[var(--color-accent)]" />
+                  <span className="text-xs">加载高清素材中…</span>
                 </div>
               ) : (
                 <div
@@ -762,7 +781,7 @@ export function ImageEditorDialog({
                   <div className="absolute inset-0 pointer-events-auto">
                     {/* 半透明暗色遮罩 */}
                     <div
-                      className="absolute inset-0 bg-black/60 pointer-events-none"
+                      className="absolute inset-0 bg-[var(--color-scrim)] pointer-events-none"
                       style={{
                         clipPath: `polygon(
                           0% 0%, 100% 0%, 100% 100%, 0% 100%,
@@ -778,66 +797,66 @@ export function ImageEditorDialog({
 
                     {/* 可拖拽交互裁剪框 */}
                     <div
-                      className="absolute border-2 border-indigo-400 shadow-[0_0_0_1px_rgba(0,0,0,0.5)] cursor-move group"
+                      className="absolute border-2 border-[var(--color-accent)] shadow-[var(--shadow-sheet)] cursor-move touch-none group"
                       style={{
                         left: `${crop.x}%`,
                         top: `${crop.y}%`,
                         width: `${crop.width}%`,
                         height: `${crop.height}%`,
                       }}
-                      onMouseDown={(e) => startDrag("move", e)}
+                      onPointerDown={(e) => startDrag("move", e)}
                     >
                       {/* 三分构图九宫格网格线 */}
                       <div className="absolute inset-0 grid grid-cols-3 grid-rows-3 pointer-events-none opacity-40 group-hover:opacity-80 transition-opacity">
-                        <div className="border-r border-b border-white/60" />
-                        <div className="border-r border-b border-white/60" />
-                        <div className="border-b border-white/60" />
-                        <div className="border-r border-b border-white/60" />
-                        <div className="border-r border-b border-white/60" />
-                        <div className="border-b border-white/60" />
-                        <div className="border-r border-white/60" />
-                        <div className="border-r border-white/60" />
+                        <div className="border-r border-b border-[var(--color-media-ink)]" />
+                        <div className="border-r border-b border-[var(--color-media-ink)]" />
+                        <div className="border-b border-[var(--color-media-ink)]" />
+                        <div className="border-r border-b border-[var(--color-media-ink)]" />
+                        <div className="border-r border-b border-[var(--color-media-ink)]" />
+                        <div className="border-b border-[var(--color-media-ink)]" />
+                        <div className="border-r border-[var(--color-media-ink)]" />
+                        <div className="border-r border-[var(--color-media-ink)]" />
                         <div />
                       </div>
 
                       {/* 四个角的缩放手柄 */}
                       <div
-                        className="absolute -top-2 -left-2 size-4 bg-white border-2 border-indigo-600 rounded-sm cursor-nw-resize shadow-md"
-                        onMouseDown={(e) => startDrag("nw", e)}
+                        className="absolute -top-2 -left-2 size-4 bg-[var(--color-sheet)] border-2 border-[var(--color-accent)] rounded-sm cursor-nw-resize touch-none shadow-md"
+                        onPointerDown={(e) => startDrag("nw", e)}
                       />
                       <div
-                        className="absolute -top-2 -right-2 size-4 bg-white border-2 border-indigo-600 rounded-sm cursor-ne-resize shadow-md"
-                        onMouseDown={(e) => startDrag("ne", e)}
+                        className="absolute -top-2 -right-2 size-4 bg-[var(--color-sheet)] border-2 border-[var(--color-accent)] rounded-sm cursor-ne-resize touch-none shadow-md"
+                        onPointerDown={(e) => startDrag("ne", e)}
                       />
                       <div
-                        className="absolute -bottom-2 -left-2 size-4 bg-white border-2 border-indigo-600 rounded-sm cursor-sw-resize shadow-md"
-                        onMouseDown={(e) => startDrag("sw", e)}
+                        className="absolute -bottom-2 -left-2 size-4 bg-[var(--color-sheet)] border-2 border-[var(--color-accent)] rounded-sm cursor-sw-resize touch-none shadow-md"
+                        onPointerDown={(e) => startDrag("sw", e)}
                       />
                       <div
-                        className="absolute -bottom-2 -right-2 size-4 bg-white border-2 border-indigo-600 rounded-sm cursor-se-resize shadow-md"
-                        onMouseDown={(e) => startDrag("se", e)}
+                        className="absolute -bottom-2 -right-2 size-4 bg-[var(--color-sheet)] border-2 border-[var(--color-accent)] rounded-sm cursor-se-resize touch-none shadow-md"
+                        onPointerDown={(e) => startDrag("se", e)}
                       />
 
                       {/* 四条边的缩放手柄 */}
                       <div
-                        className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-6 h-3 bg-white/90 border border-indigo-600 rounded-sm cursor-n-resize shadow-md"
-                        onMouseDown={(e) => startDrag("n", e)}
+                        className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-6 h-3 bg-[var(--color-sheet)] border border-[var(--color-accent)] rounded-sm cursor-n-resize touch-none shadow-md"
+                        onPointerDown={(e) => startDrag("n", e)}
                       />
                       <div
-                        className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-3 bg-white/90 border border-indigo-600 rounded-sm cursor-s-resize shadow-md"
-                        onMouseDown={(e) => startDrag("s", e)}
+                        className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-3 bg-[var(--color-sheet)] border border-[var(--color-accent)] rounded-sm cursor-s-resize touch-none shadow-md"
+                        onPointerDown={(e) => startDrag("s", e)}
                       />
                       <div
-                        className="absolute top-1/2 -left-1.5 -translate-y-1/2 w-3 h-6 bg-white/90 border border-indigo-600 rounded-sm cursor-w-resize shadow-md"
-                        onMouseDown={(e) => startDrag("w", e)}
+                        className="absolute top-1/2 -left-1.5 -translate-y-1/2 w-3 h-6 bg-[var(--color-sheet)] border border-[var(--color-accent)] rounded-sm cursor-w-resize touch-none shadow-md"
+                        onPointerDown={(e) => startDrag("w", e)}
                       />
                       <div
-                        className="absolute top-1/2 -right-1.5 -translate-y-1/2 w-3 h-6 bg-white/90 border border-indigo-600 rounded-sm cursor-e-resize shadow-md"
-                        onMouseDown={(e) => startDrag("e", e)}
+                        className="absolute top-1/2 -right-1.5 -translate-y-1/2 w-3 h-6 bg-[var(--color-sheet)] border border-[var(--color-accent)] rounded-sm cursor-e-resize touch-none shadow-md"
+                        onPointerDown={(e) => startDrag("e", e)}
                       />
 
                       {/* 实时尺寸提示胶囊 */}
-                      <div className="absolute bottom-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-black/80 backdrop-blur-md text-[10px] font-medium text-white/90 border border-white/10 pointer-events-none select-none">
+                      <div className="absolute bottom-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-[var(--color-scrim-strong)] backdrop-blur-md text-xs font-medium text-[var(--color-media-ink)] border border-[var(--color-rule)] pointer-events-none select-none">
                         {currentCropPixelWidth} × {currentCropPixelHeight}
                         {aspectPreset !== "free" && ` (${aspectPreset})`}
                       </div>
@@ -848,14 +867,14 @@ export function ImageEditorDialog({
             </div>
 
             {/* 画布底部工具快捷栏 */}
-            <div className="mt-4 flex items-center justify-between text-xs text-zinc-400">
+            <div className="mt-4 flex items-center justify-between text-xs text-[var(--color-muted)]">
               <div className="flex items-center gap-2">
                 <span>旋转与翻转：</span>
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={() => setRotation((r) => (r + 90) % 360)}
-                  className="border-white/10 h-7 px-2.5 text-xs text-zinc-300"
+                  className="border-[var(--color-rule)] h-7 px-2.5 text-xs text-[var(--color-ink-2)]"
                   title="顺时针旋转90°"
                 >
                   <RotateCw className="size-3.5 mr-1" />
@@ -865,7 +884,7 @@ export function ImageEditorDialog({
                   variant="outline"
                   size="sm"
                   onClick={() => setFlipH((f) => !f)}
-                  className={`border-white/10 h-7 px-2.5 text-xs ${flipH ? "bg-indigo-500/20 text-indigo-300 border-indigo-500/40" : "text-zinc-300"}`}
+                  className={`border-[var(--color-rule)] h-7 px-2.5 text-xs ${flipH ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)] border-[var(--color-accent)]" : "text-[var(--color-ink-2)]"}`}
                   title="水平镜像翻转"
                 >
                   <FlipHorizontal className="size-3.5 mr-1" />
@@ -875,7 +894,7 @@ export function ImageEditorDialog({
                   variant="outline"
                   size="sm"
                   onClick={() => setFlipV((f) => !f)}
-                  className={`border-white/10 h-7 px-2.5 text-xs ${flipV ? "bg-indigo-500/20 text-indigo-300 border-indigo-500/40" : "text-zinc-300"}`}
+                  className={`border-[var(--color-rule)] h-7 px-2.5 text-xs ${flipV ? "bg-[var(--color-accent-soft)] text-[var(--color-accent)] border-[var(--color-accent)]" : "text-[var(--color-ink-2)]"}`}
                   title="垂直翻转"
                 >
                   <FlipVertical className="size-3.5 mr-1" />
@@ -888,7 +907,7 @@ export function ImageEditorDialog({
                   <Button
                     variant="outline"
                     size="sm"
-                    className="border-white/10 h-7 px-2.5 text-xs text-zinc-300"
+                    className="border-[var(--color-rule)] h-7 px-2.5 text-xs text-[var(--color-ink-2)]"
                     onMouseDown={() => setShowOriginal(true)}
                     onMouseUp={() => setShowOriginal(false)}
                     onTouchStart={() => setShowOriginal(true)}
@@ -903,14 +922,14 @@ export function ImageEditorDialog({
           </div>
 
           {/* 右侧：功能控制面板 */}
-          <aside className="w-80 flex flex-col bg-zinc-900/40 p-5 overflow-y-auto space-y-6">
+          <aside className="w-80 flex flex-col bg-[var(--color-paper-2)] p-5 overflow-y-auto space-y-6">
             {/* 功能一：画幅比例选择 */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <Label className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                <Label className="text-xs font-semibold text-[var(--color-ink-2)]">
                   画幅预设 (Aspect Ratio)
                 </Label>
-                <span className="text-[11px] text-zinc-500">
+                <span className="text-xs text-[var(--color-muted)]">
                   {PRESET_LABELS[aspectPreset].desc}
                 </span>
               </div>
@@ -924,10 +943,10 @@ export function ImageEditorDialog({
                       variant={isActive ? "default" : "outline"}
                       size="sm"
                       onClick={() => applyPresetRatio(preset)}
-                      className={`h-8 text-xs font-medium justify-center border-white/10 ${
+                      className={`h-8 text-xs font-medium justify-center border-[var(--color-rule)] ${
                         isActive
-                          ? "bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm"
-                          : "text-zinc-300 hover:text-zinc-100 hover:bg-white/[0.05]"
+                          ? "bg-[var(--color-accent)] hover:bg-[var(--rubber-lo)] text-[var(--color-accent-ink)] shadow-sm"
+                          : "text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-3)]"
                       }`}
                     >
                       {PRESET_LABELS[preset].label}
@@ -937,24 +956,24 @@ export function ImageEditorDialog({
               </div>
             </div>
 
-            <Separator className="bg-white/10" />
+            <Separator className="bg-[var(--color-rule)]" />
 
             {/* 功能二：一键智能抠图 */}
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <Label className="text-xs font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-                  <Sparkles className="size-3.5 text-amber-400" />
+                <Label className="text-xs font-semibold text-[var(--color-ink-2)] flex items-center gap-1.5">
+                  <Sparkles className="size-3.5 text-[var(--color-accent)]" />
                   主体抠图 (Matting)
                 </Label>
                 {isMattingActive && (
-                  <Badge variant="secondary" className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px]">
+                  <Badge variant="secondary" className="bg-[var(--color-success-soft)] text-[var(--color-success)] border border-[var(--color-success)] text-xs">
                     已去除背景
                   </Badge>
                 )}
               </div>
 
-              <div className="p-3.5 rounded-xl border border-white/10 bg-white/[0.02] space-y-3">
-                <p className="text-xs text-zinc-400 leading-relaxed">
+              <div className="p-3.5 rounded-xl border border-[var(--color-rule)] bg-[var(--color-sheet)] space-y-3">
+                <p className="text-xs text-[var(--color-muted)] leading-relaxed">
                   基于智能色域与轮廓分析，一键消除纯色或摄影棚背景，自动生成透明背景 PNG。
                 </p>
 
@@ -969,16 +988,16 @@ export function ImageEditorDialog({
                       performMatting();
                     }
                   }}
-                  className={`w-full h-9 text-xs font-medium justify-center transition-all ${
+                  className={`w-full h-9 text-xs font-medium justify-center transition-colors ${
                     isMattingActive
-                      ? "border border-white/20 text-zinc-300 hover:bg-white/10"
-                      : "bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-zinc-950 font-semibold shadow-md shadow-orange-500/20"
+                      ? "border border-[var(--color-rule)] text-[var(--color-ink-2)] hover:bg-[var(--color-paper-2)]"
+                      : "bg-[var(--umber)] hover:bg-[var(--color-ink)] text-[var(--color-accent-ink)] font-medium"
                   }`}
                 >
                   {isMattingProcessing ? (
                     <>
                       <LoaderCircle className="size-3.5 mr-1.5 animate-spin" />
-                      正在提取主体...
+                      正在提取主体…
                     </>
                   ) : isMattingActive ? (
                     <>
@@ -997,9 +1016,9 @@ export function ImageEditorDialog({
                 {isMattingActive && (
                   <div className="pt-2 space-y-3 animate-in fade-in duration-150">
                     <div className="space-y-1.5">
-                      <div className="flex justify-between text-[11px] text-zinc-400">
+                      <div className="flex justify-between text-xs text-[var(--color-muted)]">
                         <span>容差阈值 (Sensitivity)</span>
-                        <span className="font-mono text-zinc-300">{tolerance}</span>
+                        <span className="font-mono text-[var(--color-ink-2)]">{tolerance}</span>
                       </div>
                       <input
                         type="range"
@@ -1007,14 +1026,14 @@ export function ImageEditorDialog({
                         max="85"
                         value={tolerance}
                         onChange={(e) => setTolerance(Number(e.target.value))}
-                        className="w-full accent-amber-400 h-1.5 bg-zinc-800 rounded-lg cursor-pointer"
+                        className="w-full accent-[var(--color-accent)] h-1.5 bg-[var(--color-paper-3)] rounded-lg cursor-pointer"
                       />
                     </div>
 
                     <div className="space-y-1.5">
-                      <div className="flex justify-between text-[11px] text-zinc-400">
+                      <div className="flex justify-between text-xs text-[var(--color-muted)]">
                         <span>边缘平滑 (Feather)</span>
-                        <span className="font-mono text-zinc-300">{smoothness} px</span>
+                        <span className="text-[var(--color-ink-2)]">{smoothness} px</span>
                       </div>
                       <input
                         type="range"
@@ -1022,7 +1041,7 @@ export function ImageEditorDialog({
                         max="5"
                         value={smoothness}
                         onChange={(e) => setSmoothness(Number(e.target.value))}
-                        className="w-full accent-amber-400 h-1.5 bg-zinc-800 rounded-lg cursor-pointer"
+                        className="w-full accent-[var(--color-accent)] h-1.5 bg-[var(--color-paper-3)] rounded-lg cursor-pointer"
                       />
                     </div>
                   </div>
@@ -1032,7 +1051,7 @@ export function ImageEditorDialog({
 
             <div className="flex-1" />
 
-            <Separator className="bg-white/10" />
+            <Separator className="bg-[var(--color-rule)]" />
 
             {/* 底部保存与联动动作 */}
             <div className="space-y-2 pt-2">
@@ -1041,7 +1060,7 @@ export function ImageEditorDialog({
                 size="sm"
                 disabled={Boolean(savingAction)}
                 onClick={handleSaveAsAsset}
-                className="w-full h-9 bg-indigo-600 hover:bg-indigo-500 text-white font-medium shadow-md shadow-indigo-600/30"
+                className="w-full h-9 bg-[var(--color-accent)] hover:bg-[var(--rubber-lo)] text-[var(--color-accent-ink)] font-medium"
               >
                 {savingAction === "asset" ? (
                   <LoaderCircle className="size-4 animate-spin mr-1.5" />
@@ -1057,7 +1076,7 @@ export function ImageEditorDialog({
                   size="sm"
                   disabled={Boolean(savingAction)}
                   onClick={handleUpdateCurrentNode}
-                  className="w-full h-8 border-white/10 text-xs text-zinc-300 hover:text-white hover:bg-white/[0.05]"
+                  className="w-full h-8 border-[var(--color-rule)] text-xs text-[var(--color-ink-2)] hover:text-[var(--color-ink)] hover:bg-[var(--color-paper-3)]"
                 >
                   {savingAction === "update-node" ? (
                     <LoaderCircle className="size-3.5 animate-spin mr-1.5" />
@@ -1072,7 +1091,7 @@ export function ImageEditorDialog({
                   size="sm"
                   disabled={Boolean(savingAction)}
                   onClick={handleCreateDerivedNode}
-                  className="w-full h-8 text-xs text-zinc-400 hover:text-zinc-200"
+                  className="w-full h-8 text-xs text-[var(--color-muted)] hover:text-[var(--color-ink)]"
                 >
                   {savingAction === "derived-node" ? (
                     <LoaderCircle className="size-3.5 animate-spin mr-1.5" />

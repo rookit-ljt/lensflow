@@ -10,7 +10,9 @@ import {
   ExternalLink,
   Film,
   FolderArchive,
+  Home,
   Image as ImageIcon,
+  LayoutGrid,
   LoaderCircle,
   LogOut,
   Plus,
@@ -30,6 +32,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, type CurrentUser, type ProjectAsset, type ProjectSummary } from "@/lib/api";
+import { useDialogA11y } from "@/lib/use-dialog-a11y";
 
 type ProjectDashboardProps = {
   currentUser: CurrentUser;
@@ -59,6 +62,7 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
+  const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
 
@@ -69,8 +73,25 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
   // 素材库状态
   const [assets, setAssets] = useState<ProjectAsset[]>([]);
   const [assetsLoading, setAssetsLoading] = useState(false);
+  const [assetsError, setAssetsError] = useState<string | null>(null);
   const [assetFilter, setAssetFilter] = useState<"all" | "image" | "video">("all");
   const [assetSearch, setAssetSearch] = useState("");
+
+  const createDialogRef = useDialogA11y({
+    open: createModalOpen,
+    onClose: () => setCreateModalOpen(false),
+    disabled: creating,
+  });
+  const assetsDialogRef = useDialogA11y({
+    open: assetsModalOpen,
+    onClose: () => setAssetsModalOpen(false),
+  });
+
+  useEffect(() => {
+    if (!confirmDeleteProjectId) return;
+    const timer = window.setTimeout(() => setConfirmDeleteProjectId(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmDeleteProjectId]);
 
   const loadProjects = async () => {
     setLoading(true);
@@ -86,6 +107,7 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
 
   const loadUserAssets = async () => {
     setAssetsLoading(true);
+    setAssetsError(null);
     try {
       const data = await api.listUserAssets({
         kind: assetFilter === "all" ? undefined : assetFilter,
@@ -93,7 +115,7 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
       });
       setAssets(data);
     } catch (cause) {
-      console.error("加载素材库失败:", cause);
+      setAssetsError(cause instanceof Error ? cause.message : "加载素材库失败，请稍后重试");
     } finally {
       setAssetsLoading(false);
     }
@@ -139,8 +161,11 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
   const deleteProject = async (event: MouseEvent, project: ProjectSummary) => {
     event.stopPropagation();
     if (deletingProjectId) return;
-    const confirmed = window.confirm(`确定删除项目“${project.name}”？\n项目中的镜头、素材和生成记录都会被永久删除。`);
-    if (!confirmed) return;
+    if (confirmDeleteProjectId !== project.id) {
+      setConfirmDeleteProjectId(project.id);
+      return;
+    }
+    setConfirmDeleteProjectId(null);
     setDeletingProjectId(project.id);
     setError(null);
     try {
@@ -181,7 +206,7 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
               aria-label="回到首页"
               onClick={() => router.push("/")}
             >
-              <span>⌂</span>
+              <Home />
             </Button>
           } />
           <TooltipContent side="right">回到首页</TooltipContent>
@@ -198,7 +223,7 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
                 void loadProjects();
               }}
             >
-              <span>▱</span>
+              <LayoutGrid />
             </Button>
           } />
           <TooltipContent side="right">刷新项目列表</TooltipContent>
@@ -211,7 +236,7 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
               aria-label="我的素材库"
               onClick={handleOpenAssetsModal}
             >
-              <span>▦</span>
+              <FolderArchive />
             </Button>
           } />
           <TooltipContent side="right">我的素材库</TooltipContent>
@@ -219,7 +244,7 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
       </aside>
 
       <header className="dashboard-header">
-        <div className="dashboard-brand" aria-label="AI Video Studio"><strong>灵感工场</strong></div>
+        <div className="dashboard-brand" aria-label="灵感工场"><strong>灵感工场</strong></div>
         <div className="dashboard-account">
           <span className="dashboard-avatar">{currentUser.display_name.slice(0, 1).toUpperCase()}</span>
           {currentUser.email !== "local@localhost.invalid" ? (
@@ -277,7 +302,7 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
           <div className="dashboard-project-grid">
             {!loading && !search && (
               <Card
-                className="dashboard-project-card project-new-tile cursor-pointer transition-transform hover:scale-[1.02]"
+                className="dashboard-project-card project-new-tile cursor-pointer"
                 role="button"
                 tabIndex={0}
                 onClick={handleOpenCreateModal}
@@ -299,35 +324,20 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
                   </Card>
                 ))
               : filteredProjects.map((project) => (
-                  <Card
-                    key={project.id}
-                    className="dashboard-project-card"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => router.push(`/projects/${project.id}`)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        router.push(`/projects/${project.id}`);
-                      }
-                    }}
-                  >
-                    <div className="dashboard-project-card__body">
-                      <ArrowUpRight className="dashboard-project-card__open" />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        className="dashboard-project-card__delete"
-                        aria-label={`删除项目 ${project.name}`}
-                        disabled={deletingProjectId === project.id}
-                        onClick={(event) => void deleteProject(event, project)}
-                      >
-                        {deletingProjectId === project.id ? (
-                          <LoaderCircle className="action-spinner" />
-                        ) : (
-                          <Trash2 />
-                        )}
-                      </Button>
+                  <Card key={project.id} className="dashboard-project-card">
+                    <div
+                      className="dashboard-project-card__body"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => router.push(`/projects/${project.id}`)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          router.push(`/projects/${project.id}`);
+                        }
+                      }}
+                    >
+                      <ArrowUpRight className="dashboard-project-card__open" aria-hidden="true" />
                       <h3>{project.name}</h3>
                       {project.description ? <p>{project.description}</p> : null}
                       <footer>
@@ -337,6 +347,26 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
                         </span>
                       </footer>
                     </div>
+                    <Button
+                      type="button"
+                      variant={confirmDeleteProjectId === project.id ? "destructive" : "ghost"}
+                      size={confirmDeleteProjectId === project.id ? "xs" : "icon-sm"}
+                      className={`dashboard-project-card__delete ${confirmDeleteProjectId === project.id ? "dashboard-project-card__delete--confirm" : ""}`}
+                      aria-label={confirmDeleteProjectId === project.id ? `确认删除项目 ${project.name}` : `删除项目 ${project.name}`}
+                      disabled={deletingProjectId === project.id}
+                      onClick={(event) => void deleteProject(event, project)}
+                    >
+                      {deletingProjectId === project.id ? (
+                        <LoaderCircle className="action-spinner" />
+                      ) : confirmDeleteProjectId === project.id ? (
+                        <>
+                          <Trash2 />
+                          <span>确认删除</span>
+                        </>
+                      ) : (
+                        <Trash2 />
+                      )}
+                    </Button>
                   </Card>
                 ))}
           </div>
@@ -348,21 +378,24 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
       {/* 新建项目弹窗 Dialog */}
       {createModalOpen && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          ref={createDialogRef}
+          tabIndex={-1}
+          className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--color-scrim)] p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-labelledby="create-project-title"
           onClick={() => !creating && setCreateModalOpen(false)}
         >
           <Card
-            className="w-full max-w-lg border border-white/10 bg-zinc-950 text-zinc-100 shadow-2xl"
+            className="w-full max-w-lg border border-[var(--color-rule)] bg-[var(--color-sheet)] text-[var(--color-ink)] shadow-[var(--shadow-modal)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <CardHeader className="flex flex-row items-center justify-between border-b border-white/10 pb-4">
+            <CardHeader className="flex flex-row items-center justify-between border-b border-[var(--color-rule)] pb-4">
               <CardTitle id="create-project-title" className="text-xl font-medium">新建项目</CardTitle>
               <Button
                 variant="ghost"
                 size="icon"
+                aria-label="关闭新建项目弹窗"
                 onClick={() => setCreateModalOpen(false)}
                 disabled={creating}
               >
@@ -372,8 +405,8 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
             <form onSubmit={createProject}>
               <CardContent className="space-y-4 pt-5">
                 <div>
-                  <Label htmlFor="modal-project-name" className="text-sm font-medium text-zinc-300">
-                    项目名称 <span className="text-red-400">*</span>
+                  <Label htmlFor="modal-project-name" className="text-sm font-medium text-[var(--color-ink-2)]">
+                    项目名称 <span className="text-[var(--color-error)]">*</span>
                   </Label>
                   <Input
                     id="modal-project-name"
@@ -383,11 +416,11 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
                     required
                     autoFocus
                     placeholder="例如：赛博朋克短片、产品发布会宣传片"
-                    className="mt-1.5 bg-zinc-900 border-white/10 text-white placeholder:text-zinc-500"
+                    className="mt-1.5 bg-[var(--color-paper)] border-[var(--color-muted)] text-[var(--color-ink)] placeholder:text-[var(--color-muted)]"
                   />
                 </div>
                 <div>
-                  <Label htmlFor="modal-project-desc" className="text-sm font-medium text-zinc-300">
+                  <Label htmlFor="modal-project-desc" className="text-sm font-medium text-[var(--color-ink-2)]">
                     项目简介（可选）
                   </Label>
                   <Textarea
@@ -396,14 +429,14 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder="简单描述项目的创作主题或风格"
                     rows={3}
-                    className="mt-1.5 bg-zinc-900 border-white/10 text-white placeholder:text-zinc-500 resize-none"
+                    className="mt-1.5 bg-[var(--color-paper)] border-[var(--color-muted)] text-[var(--color-ink)] placeholder:text-[var(--color-muted)] resize-none"
                   />
                 </div>
                 {error && (
-                  <p className="text-xs text-red-400">{error}</p>
+                  <p className="text-xs text-[var(--color-error)]">{error}</p>
                 )}
               </CardContent>
-              <div className="flex items-center justify-end gap-3 border-t border-white/10 px-6 py-4">
+              <div className="flex items-center justify-end gap-3 border-t border-[var(--color-rule)] px-6 py-4">
                 <Button
                   type="button"
                   variant="ghost"
@@ -415,7 +448,7 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
                 <Button
                   type="submit"
                   disabled={creating || !projectName.trim()}
-                  className="bg-white text-zinc-950 hover:bg-zinc-200"
+                  className="bg-[var(--color-accent)] text-[var(--color-accent-ink)] hover:bg-[var(--rubber-lo)]"
                 >
                   {creating ? <LoaderCircle className="action-spinner mr-2" /> : <Plus className="mr-1 size-4" />}
                   创建并进入
@@ -429,29 +462,32 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
       {/* 我的素材库弹窗 Dialog */}
       {assetsModalOpen && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          ref={assetsDialogRef}
+          tabIndex={-1}
+          className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--color-scrim)] p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-labelledby="assets-modal-title"
           onClick={() => setAssetsModalOpen(false)}
         >
           <Card
-            className="flex flex-col w-full max-w-4xl h-[80vh] border border-white/10 bg-zinc-950 text-zinc-100 shadow-2xl"
+            className="flex flex-col w-full max-w-4xl h-[80dvh] border border-[var(--color-rule)] bg-[var(--color-sheet)] text-[var(--color-ink)] shadow-[var(--shadow-modal)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <CardHeader className="flex flex-row items-center justify-between border-b border-white/10 pb-4 shrink-0">
+            <CardHeader className="flex flex-row items-center justify-between border-b border-[var(--color-rule)] pb-4 shrink-0">
               <div className="flex items-center gap-3">
-                <div className="flex size-9 items-center justify-center rounded-xl bg-white/10 text-white">
+                <div className="flex size-9 items-center justify-center rounded-xl bg-[var(--color-accent-soft)] text-[var(--color-accent)]">
                   <FolderArchive className="size-5" />
                 </div>
                 <div>
                   <CardTitle id="assets-modal-title" className="text-xl font-medium">我的素材库</CardTitle>
-                  <p className="text-xs text-zinc-400 mt-0.5">查看您上传的图片参考与 AI 生成的视频/图片资产</p>
+                  <p className="text-xs text-[var(--color-muted)] mt-0.5">查看您上传的图片参考与 AI 生成的视频/图片资产</p>
                 </div>
               </div>
               <Button
                 variant="ghost"
                 size="icon"
+                aria-label="关闭素材库弹窗"
                 onClick={() => setAssetsModalOpen(false)}
               >
                 <X className="size-5" />
@@ -459,14 +495,14 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
             </CardHeader>
 
             {/* 工具栏 */}
-            <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-b border-white/5 bg-zinc-900/50 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-b border-[var(--color-rule)] bg-[var(--color-paper-2)] shrink-0">
               <div className="flex items-center gap-2">
                 <Button
                   type="button"
                   variant={assetFilter === "all" ? "default" : "ghost"}
                   size="sm"
                   onClick={() => setAssetFilter("all")}
-                  className={assetFilter === "all" ? "bg-white text-zinc-950" : "text-zinc-400"}
+                  className={assetFilter === "all" ? "bg-[var(--color-accent)] text-[var(--color-accent-ink)]" : "text-[var(--color-muted)]"}
                 >
                   全部
                 </Button>
@@ -475,7 +511,7 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
                   variant={assetFilter === "image" ? "default" : "ghost"}
                   size="sm"
                   onClick={() => setAssetFilter("image")}
-                  className={assetFilter === "image" ? "bg-white text-zinc-950" : "text-zinc-400"}
+                  className={assetFilter === "image" ? "bg-[var(--color-accent)] text-[var(--color-accent-ink)]" : "text-[var(--color-muted)]"}
                 >
                   <ImageIcon className="size-3.5 mr-1" />图片
                 </Button>
@@ -484,7 +520,7 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
                   variant={assetFilter === "video" ? "default" : "ghost"}
                   size="sm"
                   onClick={() => setAssetFilter("video")}
-                  className={assetFilter === "video" ? "bg-white text-zinc-950" : "text-zinc-400"}
+                  className={assetFilter === "video" ? "bg-[var(--color-accent)] text-[var(--color-accent-ink)]" : "text-[var(--color-muted)]"}
                 >
                   <Film className="size-3.5 mr-1" />视频
                 </Button>
@@ -492,12 +528,12 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
 
               <div className="flex items-center gap-2">
                 <div className="relative">
-                  <Search className="absolute left-2.5 top-2.5 size-4 text-zinc-500" />
+                  <Search className="absolute left-2.5 top-2.5 size-4 text-[var(--color-muted)]" />
                   <Input
                     placeholder="搜索文件名..."
                     value={assetSearch}
                     onChange={(e) => setAssetSearch(e.target.value)}
-                    className="pl-8 h-9 w-48 bg-zinc-900 border-white/10 text-xs text-white placeholder:text-zinc-500"
+                    className="pl-8 h-9 w-48 bg-[var(--color-sheet)] border-[var(--color-muted)] text-xs text-[var(--color-ink)] placeholder:text-[var(--color-muted)]"
                   />
                 </div>
                 <Button
@@ -515,10 +551,22 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
 
             {/* 素材网格列表 */}
             <div className="flex-1 overflow-y-auto p-6">
+              {assetsError ? (
+                <Alert variant="destructive" className="mb-4">
+                  <CircleAlert />
+                  <AlertTitle>素材库加载失败</AlertTitle>
+                  <AlertDescription className="flex items-center justify-between gap-3">
+                    <span>{assetsError}</span>
+                    <Button type="button" variant="outline" size="xs" onClick={() => void loadUserAssets()}>
+                      重试
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
               {assetsLoading ? (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
                   {Array.from({ length: 8 }).map((_, i) => (
-                    <div key={i} className="rounded-xl overflow-hidden bg-zinc-900/60 p-2 space-y-2">
+                    <div key={i} className="rounded-xl overflow-hidden bg-[var(--color-paper-2)] p-2 space-y-2">
                       <Skeleton className="aspect-video w-full rounded-lg" />
                       <Skeleton className="h-4 w-3/4" />
                       <Skeleton className="h-3 w-1/2" />
@@ -526,56 +574,56 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
                   ))}
                 </div>
               ) : assets.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-full text-center py-16 text-zinc-500">
-                  <FolderArchive className="size-12 stroke-[1.2] mb-3 text-zinc-600" />
+                <div className="flex flex-col items-center justify-center h-full text-center py-16 text-[var(--color-muted)]">
+                  <FolderArchive className="size-12 stroke-[1.2] mb-3 text-[var(--color-muted)]" />
                   <p className="text-sm">暂无符合条件的素材</p>
-                  <p className="text-xs text-zinc-600 mt-1">进入项目工作台后，上传的参考图或生成的视频会自动同步至此</p>
+                  <p className="text-xs text-[var(--color-muted)] mt-1">进入项目工作台后，上传的参考图或生成的视频会自动同步至此</p>
                 </div>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
                   {assets.map((asset) => (
                     <div
                       key={asset.id}
-                      className="group relative rounded-xl border border-white/5 bg-zinc-900/40 p-2.5 transition hover:border-white/20 hover:bg-zinc-900/80"
+                      className="group relative rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper)] p-2.5 transition-colors hover:border-[var(--color-rule-strong)] hover:bg-[var(--color-paper-2)]"
                     >
-                      <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-zinc-950">
+                      <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-[var(--color-paper-3)]">
                         {asset.kind === "video" ? (
-                          <div className="flex size-full items-center justify-center bg-zinc-900 text-zinc-500">
+                          <div className="flex size-full items-center justify-center bg-[var(--color-paper-2)] text-[var(--color-muted)]">
                             <Film className="size-8" />
                           </div>
                         ) : (
                           <img
                             src={asset.url}
                             alt={asset.filename}
-                            className="size-full object-cover transition group-hover:scale-105"
+                            className="size-full object-cover"
                             loading="lazy"
                           />
                         )}
                         <Badge
                           variant="secondary"
-                          className="absolute left-2 top-2 bg-black/60 text-[10px] backdrop-blur-xs font-normal"
+                          className="absolute left-2 top-2 bg-[var(--color-sheet-translucent)] text-[var(--color-ink)] text-xs font-normal"
                         >
                           {asset.kind === "video" ? "视频" : "图片"}
                         </Badge>
                       </div>
 
                       <div className="mt-2.5 space-y-1">
-                        <p className="text-xs font-medium text-zinc-200 truncate" title={asset.filename}>
+                        <p className="text-xs font-medium text-[var(--color-ink)] truncate" title={asset.filename}>
                           {asset.filename}
                         </p>
-                        <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                        <div className="flex items-center justify-between text-xs text-[var(--color-muted)]">
                           <span>{formatAssetSize(asset.size)}</span>
                           <span>{formatProjectDate(asset.created_at)}</span>
                         </div>
                       </div>
 
-                      {/* 快捷悬浮操作条 */}
-                      <div className="absolute inset-x-2.5 top-2.5 bottom-12 flex items-center justify-center gap-2 rounded-lg bg-black/60 opacity-0 backdrop-blur-xs transition group-hover:opacity-100">
+                      {/* 快捷操作条：移动端/触屏始终可见，桌面端悬停/聚焦显示 */}
+                      <div className="absolute inset-x-2.5 top-2.5 bottom-12 flex items-center justify-center gap-2 rounded-lg bg-[var(--color-scrim)] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 backdrop-blur-xs transition-opacity">
                         <a
                           href={asset.url}
                           target="_blank"
                           rel="noreferrer"
-                          className="flex size-8 items-center justify-center rounded-lg bg-white/20 text-white hover:bg-white/30"
+                          className="flex size-8 items-center justify-center rounded-lg bg-[var(--color-sheet)] text-[var(--color-ink)] hover:bg-[var(--color-paper-2)]"
                           title="在新标签页查看"
                         >
                           <ExternalLink className="size-4" />
@@ -583,7 +631,7 @@ export function ProjectDashboard({ currentUser, onLogout }: ProjectDashboardProp
                         <a
                           href={asset.url}
                           download={asset.filename}
-                          className="flex size-8 items-center justify-center rounded-lg bg-white/20 text-white hover:bg-white/30"
+                          className="flex size-8 items-center justify-center rounded-lg bg-[var(--color-sheet)] text-[var(--color-ink)] hover:bg-[var(--color-paper-2)]"
                           title="下载素材"
                         >
                           <Download className="size-4" />

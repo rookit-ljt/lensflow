@@ -102,7 +102,6 @@ export function AssetLibrary({
     <aside className={`asset-library ${open ? "is-open" : ""}`} aria-hidden={!open} aria-label="项目资产库">
       <header className="asset-library__header">
         <div>
-          <span className="kicker">PROJECT ASSETS</span>
           <h2><FolderArchive />资产库</h2>
         </div>
         <div className="asset-library__header-actions">

@@ -16,12 +16,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import {
-  api,
-  type CreditPricing,
-  type CreditTransaction,
-  type UserWallet,
-} from "@/lib/api";
+import { api, type CreditPricing, type CreditTransaction, type UserWallet } from "@/lib/api";
+import { useDialogA11y } from "@/lib/use-dialog-a11y";
 
 type CreditCenterDialogProps = {
   open: boolean;
@@ -95,24 +91,40 @@ export function CreditCenterDialog({
     }
   };
 
+  const dialogRef = useDialogA11y({
+    open,
+    onClose: () => onOpenChange(false),
+    disabled: redeeming,
+  });
+
   if (!open) return null;
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--color-scrim)] p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="积分中心"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !redeeming) {
+          onOpenChange(false);
+        }
+      }}
     >
-      <Card className="w-full max-w-xl border-white/10 bg-zinc-950/95 text-zinc-100 shadow-2xl shadow-black/50">
-        <CardHeader className="border-b border-white/10 pb-4">
+      <Card
+        className="w-full max-w-xl border-[var(--color-rule)] bg-[var(--color-sheet)] text-[var(--color-ink)] shadow-[var(--shadow-modal)]"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <CardHeader className="border-b border-[var(--color-rule)] pb-4">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <CardTitle className="flex items-center gap-2 text-xl">
-                <Sparkles className="size-5 text-amber-400" />
+              <CardTitle className="flex items-center gap-2 text-xl text-[var(--color-ink)]">
+                <Sparkles className="size-5 text-[var(--color-accent)]" />
                 积分中心
               </CardTitle>
-              <CardDescription className="mt-2 text-zinc-400">
+              <CardDescription className="mt-2 text-[var(--color-muted)]">
                 查看可用积分、扣费标准与卡密充值兑换
               </CardDescription>
             </div>
@@ -127,29 +139,29 @@ export function CreditCenterDialog({
           </div>
 
           {/* 积分总览卡片 */}
-          <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-center">
+          <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-3 text-center">
             <div>
-              <p className="text-xs text-zinc-400">可用积分</p>
-              <p className="mt-1 text-2xl font-bold tracking-tight text-amber-300">
+              <p className="text-xs text-[var(--color-muted)]">可用积分</p>
+              <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--color-accent)]">
                 {wallet?.balance ?? 0}
               </p>
             </div>
-            <div className="border-x border-white/10">
-              <p className="text-xs text-zinc-400">任务冻结中</p>
-              <p className="mt-1 text-2xl font-bold tracking-tight text-zinc-300">
+            <div className="border-x border-[var(--color-rule)]">
+              <p className="text-xs text-[var(--color-muted)]">任务冻结中</p>
+              <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--color-ink-2)]">
                 {wallet?.frozen ?? 0}
               </p>
             </div>
             <div>
-              <p className="text-xs text-zinc-400">累计消耗</p>
-              <p className="mt-1 text-2xl font-bold tracking-tight text-zinc-400">
+              <p className="text-xs text-[var(--color-muted)]">累计消耗</p>
+              <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--color-muted)]">
                 {wallet?.total_spent ?? 0}
               </p>
             </div>
           </div>
 
           {/* Tab 导航 */}
-          <div className="mt-4 flex gap-2 rounded-xl bg-white/[0.04] p-1">
+          <div className="mt-4 flex gap-2 rounded-xl bg-[var(--color-paper-2)] p-1">
             <Button
               type="button"
               variant={activeTab === "pricing" ? "secondary" : "ghost"}
@@ -185,8 +197,8 @@ export function CreditCenterDialog({
             <div
               className={`rounded-xl border p-3 text-sm ${
                 feedback.type === "success"
-                  ? "border-emerald-300/20 bg-emerald-300/10 text-emerald-200"
-                  : "border-red-300/20 bg-red-300/10 text-red-200"
+                  ? "border-[var(--color-success)] bg-[var(--color-success-soft)] text-[var(--color-success)]"
+                  : "border-[var(--color-error)] bg-[var(--color-error-soft)] text-[var(--color-error)]"
               }`}
             >
               {feedback.text}
@@ -196,20 +208,20 @@ export function CreditCenterDialog({
           {/* 计费规则 Tab */}
           {activeTab === "pricing" ? (
             <div className="space-y-2">
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-[var(--color-muted)]">
                 平台执行长任务前先冻结积分；任务生成失败或取消时，积分自动原路退还。
               </p>
-              <div className="divide-y divide-white/5 rounded-xl border border-white/10 bg-white/[0.02]">
+              <div className="divide-y divide-[var(--color-rule)] rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper)]">
                 {pricing?.items.map((item, idx) => (
                   <div
                     key={idx}
-                    className="flex items-center justify-between p-3 text-sm hover:bg-white/[0.02]"
+                    className="flex items-center justify-between p-3 text-sm hover:bg-[var(--color-paper-2)]"
                   >
                     <div>
-                      <p className="font-medium text-zinc-200">{item.name}</p>
-                      <p className="text-xs text-zinc-400">{item.description}</p>
+                      <p className="font-medium text-[var(--color-ink)]">{item.name}</p>
+                      <p className="text-xs text-[var(--color-muted)]">{item.description}</p>
                     </div>
-                    <Badge variant="outline" className="border-amber-400/30 text-amber-300">
+                    <Badge variant="outline" className="border-[var(--color-accent)] text-[var(--color-accent)]">
                       {item.cost === 0 ? "免费" : `${item.cost} 积分 / ${item.unit}`}
                     </Badge>
                   </div>
@@ -222,26 +234,26 @@ export function CreditCenterDialog({
           {activeTab === "redeem" ? (
             <div className="space-y-4 py-2">
               <div className="space-y-2">
-                <label className="text-sm font-medium text-zinc-200">输入兑换卡密</label>
+                <label className="text-sm font-medium text-[var(--color-ink)]">输入兑换卡密</label>
                 <div className="flex gap-2">
                   <Input
                     placeholder="输入卡密代码，例如 LENS-ABCD-1234"
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
                     disabled={redeeming}
-                    className="flex-1 uppercase font-mono tracking-wider"
+                    className="flex-1 font-mono"
                   />
                   <Button
                     type="button"
                     disabled={redeeming || !code.trim()}
                     onClick={() => void handleRedeem()}
-                    className="bg-amber-500 hover:bg-amber-400 text-black font-semibold"
+                    className="bg-[var(--color-accent)] hover:bg-[var(--rubber-lo)] text-[var(--color-accent-ink)] font-medium"
                   >
                     {redeeming ? <LoaderCircle className="animate-spin size-4" /> : "立即兑换"}
                   </Button>
                 </div>
               </div>
-              <p className="text-xs text-zinc-400 leading-relaxed">
+              <p className="text-xs text-[var(--color-muted)] leading-relaxed">
                 内测体验码或充值卡密可在输入后一次性核销入账。如需测试码，可联系系统管理员生成。
               </p>
             </div>
@@ -251,24 +263,24 @@ export function CreditCenterDialog({
           {activeTab === "history" ? (
             <div className="space-y-2">
               {loadingHistory ? (
-                <div className="flex items-center justify-center py-8 text-zinc-400 text-sm">
+                <div className="flex items-center justify-center py-8 text-[var(--color-muted)] text-sm">
                   <LoaderCircle className="animate-spin mr-2 size-4" />
-                  加载明细中...
+                  加载明细中…
                 </div>
               ) : transactions.length === 0 ? (
-                <div className="py-8 text-center text-zinc-500 text-sm">
+                <div className="py-8 text-center text-[var(--color-muted)] text-sm">
                   暂无积分变动记录
                 </div>
               ) : (
-                <div className="divide-y divide-white/5 rounded-xl border border-white/10 bg-white/[0.02]">
+                <div className="divide-y divide-[var(--color-rule)] rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper)]">
                   {transactions.map((tx) => (
                     <div
                       key={tx.id}
-                      className="flex items-center justify-between p-3 text-xs hover:bg-white/[0.02]"
+                      className="flex items-center justify-between p-3 text-xs hover:bg-[var(--color-paper-2)]"
                     >
                       <div className="space-y-0.5">
-                        <p className="font-medium text-zinc-200">{tx.description}</p>
-                        <p className="text-[11px] text-zinc-500">
+                        <p className="font-medium text-[var(--color-ink)]">{tx.description}</p>
+                        <p className="text-[11px] text-[var(--color-muted)]">
                           {new Date(tx.created_at).toLocaleString("zh-CN", {
                             month: "2-digit",
                             day: "2-digit",
@@ -279,13 +291,13 @@ export function CreditCenterDialog({
                       </div>
                       <div className="text-right">
                         <span
-                          className={`font-semibold font-mono text-sm ${
-                            tx.amount > 0 ? "text-emerald-400" : "text-zinc-400"
+                          className={`font-semibold font-mono text-sm tabular-nums ${
+                            tx.amount > 0 ? "text-[var(--color-success)]" : "text-[var(--color-muted)]"
                           }`}
                         >
                           {tx.amount > 0 ? `+${tx.amount}` : tx.amount}
                         </span>
-                        <p className="text-[10px] text-zinc-500">
+                        <p className="text-[11px] text-[var(--color-muted)]">
                           结余 {tx.balance_after}
                         </p>
                       </div>

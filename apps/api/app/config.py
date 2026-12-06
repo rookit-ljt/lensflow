@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     auth_required: bool = False
     auth_session_days: int = 30
     auth_cookie_secure: bool = False
+    rate_limit_enabled: bool = True
+    trust_proxy_headers: bool = True
     google_client_id: str = ""
     rabbitmq_url: str = "amqp://guest:guest@localhost:5672//"
     celery_task_always_eager: bool = True
@@ -88,3 +90,15 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def validate_production_safety(settings: Settings) -> None:
+    """Fail fast if unsafe development defaults are left enabled in production."""
+    if settings.environment.strip().lower() != "production":
+        return
+    if not settings.auth_required:
+        raise RuntimeError("生产环境必须开启 AUTH_REQUIRED=true")
+    if settings.runtime_settings_enabled:
+        raise RuntimeError("生产环境必须关闭 RUNTIME_SETTINGS_ENABLED=false")
+    if any(origin.strip() == "*" for origin in settings.cors_origins):
+        raise RuntimeError("生产环境 CORS_ORIGINS 禁止使用通配符 *")

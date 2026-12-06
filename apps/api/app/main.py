@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 
 from .agent_service import execute_agent_run
-from .config import get_settings
+from .config import get_settings, validate_production_safety
 from .credits_service import refund_credits
 from .database import (
     Base,
@@ -77,6 +77,7 @@ def _fail_interrupted_generations() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    validate_production_safety(settings)
     Base.metadata.create_all(bind=engine)
     ensure_generation_columns()
     ensure_auth_columns()
@@ -95,7 +96,6 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_origin_regex=r".*",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

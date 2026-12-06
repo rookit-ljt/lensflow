@@ -235,6 +235,7 @@ def create_creative_direction_interrupt(
     run.current_step = "wait_for_creative_direction"
     _append_completed_message_event(session, run, message)
     append_agent_event(session, run, "interrupt.created", {"interrupt": interrupt_payload})
+    _settle_agent_run_credits(session, run, thread)
     session.commit()
     return interrupt
 
@@ -284,6 +285,7 @@ def create_reference_preference_interrupt(
     run.current_step = "wait_for_reference_preferences"
     _append_completed_message_event(session, run, message)
     append_agent_event(session, run, "interrupt.created", {"interrupt": interrupt_payload})
+    _settle_agent_run_credits(session, run, thread)
     session.commit()
     return interrupt
 
@@ -399,6 +401,7 @@ def create_node_generation_interrupt(
     run.current_step = "wait_for_generation_confirmation"
     _append_completed_message_event(session, run, message)
     append_agent_event(session, run, "interrupt.created", {"interrupt": interrupt_payload})
+    _settle_agent_run_credits(session, run, thread)
     session.commit()
     return interrupt
 
@@ -485,6 +488,7 @@ def create_visual_style_interrupt(
     )
     _append_completed_message_event(session, run, message)
     append_agent_event(session, run, "interrupt.created", {"interrupt": interrupt_payload})
+    _settle_agent_run_credits(session, run, thread)
     session.commit()
     return interrupt
 
@@ -683,6 +687,7 @@ def prepare_canvas_approval(
     }
     _append_completed_message_event(session, run, assistant_message)
     append_agent_event(session, run, "approval.required", {"approval": approval_payload})
+    _settle_agent_run_credits(session, run, thread)
     thread.updated_at = datetime.now(UTC)
     session.commit()
 
@@ -951,6 +956,7 @@ def execute_agent_run(run_id: str) -> None:
                     },
                 )
                 append_agent_event(session, run, "interrupt.created", {"interrupt": interrupt_payload, **protocol_metadata})
+                _settle_agent_run_credits(session, run, thread)
                 session.commit()
                 return
 
@@ -966,16 +972,7 @@ def execute_agent_run(run_id: str) -> None:
             run.current_step = "completed"
             run.completed_at = datetime.now(UTC)
             thread.updated_at = datetime.now(UTC)
-            agent_cost = calculate_agent_run_cost(settings.agent_provider)
-            if agent_cost > 0 and thread.project.user_id is not None:
-                settle_credits(
-                    session=session,
-                    user_id=thread.project.user_id,
-                    amount=agent_cost,
-                    biz_type="agent_run",
-                    biz_id=str(run.id),
-                    description="Chat Agent 对话完成结算 (-1 积分)",
-                )
+            _settle_agent_run_credits(session, run, thread)
             append_agent_event(
                 session,
                 run,
@@ -1004,16 +1001,7 @@ def execute_agent_run(run_id: str) -> None:
             run.current_step = "failed"
             run.error = str(exc)
             run.completed_at = datetime.now(UTC)
-            agent_cost = calculate_agent_run_cost(settings.agent_provider)
-            if agent_cost > 0 and run.thread and run.thread.project and run.thread.project.user_id is not None:
-                refund_credits(
-                    session=session,
-                    user_id=run.thread.project.user_id,
-                    amount=agent_cost,
-                    biz_type="agent_run",
-                    biz_id=str(run.id),
-                    description="Chat Agent 执行异常，积分已返还",
-                )
+            _refund_agent_run_credits(session, run)
             append_agent_event(session, run, "run.failed", {"error": str(exc)})
             session.commit()
 
@@ -1705,8 +1693,51 @@ def resume_agent_run(run_id: str) -> None:
             run.current_step = "resume_failed"
             run.error = str(exc)
             run.completed_at = datetime.now(UTC)
+            _refund_agent_run_credits(session, run, "Chat Agent 恢复失败，积分已返还")
             append_agent_event(session, run, "run.failed", {"error": str(exc)})
             session.commit()
+
+
+def _settle_agent_run_credits(
+    session: Session,
+    run: AgentRun,
+    thread: AgentThread | None = None,
+) -> None:
+    settings = get_settings()
+    agent_cost = calculate_agent_run_cost(settings.agent_provider)
+    project = (
+        thread.project
+        if thread is not None and thread.project is not None
+        else (run.thread.project if run.thread and run.thread.project else None)
+    )
+    if agent_cost > 0 and project is not None and project.user_id is not None:
+        settle_credits(
+            session=session,
+            user_id=project.user_id,
+            amount=agent_cost,
+            biz_type="agent_run",
+            biz_id=str(run.id),
+            description="Chat Agent 对话完成结算 (-1 积分)",
+        )
+
+
+def _refund_agent_run_credits(
+    session: Session,
+    run: AgentRun,
+    description: str = "Chat Agent 执行异常，积分已返还",
+) -> None:
+    settings = get_settings()
+    agent_cost = calculate_agent_run_cost(settings.agent_provider)
+    project = run.thread.project if run.thread and run.thread.project else None
+    if agent_cost > 0 and project is not None and project.user_id is not None:
+        refund_credits(
+            session=session,
+            user_id=project.user_id,
+            amount=agent_cost,
+            biz_type="agent_run",
+            biz_id=str(run.id),
+            description=description,
+        )
 
 
 def _append_completed_message_event(

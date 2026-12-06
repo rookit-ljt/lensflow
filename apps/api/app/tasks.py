@@ -94,7 +94,8 @@ def generate_shot(generation_id: str) -> None:
             # generation cancelled while the provider call is in flight; once
             # it returns, discard the result and keep the terminal state.
             if (generation.parameters or {}).get("cancel_requested"):
-                shot.status = ShotStatus.READY
+                if not _has_other_active_generation(session, shot.id, generation.id):
+                    shot.status = ShotStatus.READY
                 if generation.cost_credits > 0 and shot.project.user_id is not None:
                     refund_credits(
                         session=session,
@@ -148,15 +149,17 @@ def generate_shot(generation_id: str) -> None:
                 elif asset is not None:
                     for key, value in values.items():
                         setattr(asset, key, value)
-            shot.status = (
-                ShotStatus.REVIEW
-                if generation.kind in {"image", "video"}
-                else ShotStatus.READY
-            )
+            if not _has_other_active_generation(session, shot.id, generation.id):
+                shot.status = (
+                    ShotStatus.REVIEW
+                    if generation.kind in {"image", "video"}
+                    else ShotStatus.READY
+                )
         except Exception as exc:  # noqa: BLE001 - task boundary persists provider failures
             session.refresh(generation)
             if (generation.parameters or {}).get("cancel_requested"):
-                shot.status = ShotStatus.READY
+                if not _has_other_active_generation(session, shot.id, generation.id):
+                    shot.status = ShotStatus.READY
                 if generation.cost_credits > 0 and shot.project.user_id is not None:
                     refund_credits(
                         session=session,
@@ -170,7 +173,8 @@ def generate_shot(generation_id: str) -> None:
                 return
             generation.status = GenerationStatus.FAILED
             generation.error = str(exc)
-            shot.status = ShotStatus.READY
+            if not _has_other_active_generation(session, shot.id, generation.id):
+                shot.status = ShotStatus.READY
             if generation.cost_credits > 0 and shot.project.user_id is not None:
                 refund_credits(
                     session=session,
@@ -181,3 +185,16 @@ def generate_shot(generation_id: str) -> None:
                     description=f"{generation.kind} 生成失败，积分原路返还",
                 )
         session.commit()
+
+
+def _has_other_active_generation(session, shot_id: uuid.UUID, current_id: uuid.UUID) -> bool:
+    return (
+        session.scalar(
+            select(Generation.id).where(
+                Generation.shot_id == shot_id,
+                Generation.id != current_id,
+                Generation.status.in_([GenerationStatus.QUEUED, GenerationStatus.RUNNING]),
+            )
+        )
+        is not None
+    )

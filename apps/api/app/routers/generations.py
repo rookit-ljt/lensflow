@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import ipaddress
+import socket
 import sys
 import uuid
 from datetime import UTC, datetime
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status
@@ -38,6 +40,7 @@ from ..deps import (
     get_owned_generation,
     get_owned_shot,
 )
+from ..rate_limit import rate_limit_by_user
 from ..schemas import (
     GenerationCreate,
     GenerationRead,
@@ -127,7 +130,8 @@ def enqueue_approved_generations(
         if node_id not in node_ids:
             node_ids.append(node_id)
 
-    created: list[Generation] = []
+    candidate_payloads: list[GenerationCreate] = []
+    total_estimated_cost = 0
     for node_id in node_ids:
         node = session.get(WorkflowNode, node_id)
         if node is None or node.workflow_id != workflow.id or node.type != "generator":
@@ -156,16 +160,29 @@ def enqueue_approved_generations(
             key: value for key, value in config.items()
             if key not in {"mode", "provider", "model", "prompt", "temperature", "max_tokens"}
         }
-        payload = GenerationCreate(
-            provider=provider,
-            kind=mode,
-            node_id=node.id,
-            prompt=prompt,
-            model=str(config.get("model") or "") or None,
-            temperature=float(config.get("temperature", 0.7)),
-            max_tokens=int(config.get("max_tokens", 2400)),
-            parameters=parameters,
+        model_name = str(config.get("model") or "") or None
+        total_estimated_cost += calculate_generation_cost(mode, provider, model_name, parameters)
+        candidate_payloads.append(
+            GenerationCreate(
+                provider=provider,
+                kind=mode,
+                node_id=node.id,
+                prompt=prompt,
+                model=model_name,
+                temperature=float(config.get("temperature", 0.7)),
+                max_tokens=int(config.get("max_tokens", 2400)),
+                parameters=parameters,
+            )
         )
+    if total_estimated_cost > 0:
+        wallet = get_or_create_wallet(session, user)
+        if wallet.balance < total_estimated_cost:
+            raise HTTPException(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                detail=f"积分不足：本次批准预计需要 {total_estimated_cost} 积分，当前可用 {wallet.balance} 积分",
+            )
+    created: list[Generation] = []
+    for payload in candidate_payloads:
         created.append(create_generation(shot.id, payload, background_tasks, session, user))
     return created
 
@@ -175,6 +192,7 @@ def enqueue_approved_generations(
     response_model=GenerationRead,
     status_code=status.HTTP_202_ACCEPTED,
     tags=["generations"],
+    dependencies=[rate_limit_by_user("generations.create", limit=30, window_seconds=60, detail="生成请求过于频繁，请稍后再试")],
 )
 def create_generation(
     shot_id: uuid.UUID,
@@ -226,14 +244,24 @@ def create_generation(
     ):
         raise HTTPException(status_code=409, detail="TEXT_API_KEY 尚未配置")
 
-    active_generation = session.scalar(
-        select(Generation).where(
-            Generation.shot_id == shot_id,
-            Generation.status.in_([GenerationStatus.QUEUED, GenerationStatus.RUNNING]),
-        )
+    active_query = select(Generation).where(
+        Generation.shot_id == shot_id,
+        Generation.status.in_([GenerationStatus.QUEUED, GenerationStatus.RUNNING]),
     )
+    if payload.node_id is not None:
+        active_query = active_query.where(Generation.node_id == str(payload.node_id))
+    else:
+        active_query = active_query.where(Generation.node_id.is_(None))
+    active_generation = session.scalar(active_query)
     if active_generation is not None:
-        raise HTTPException(status_code=409, detail="Shot already has an active generation")
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "当前节点已有生成任务正在处理"
+                if payload.node_id is not None
+                else "Shot already has an active generation"
+            ),
+        )
 
     cost = calculate_generation_cost(
         kind=payload.kind,
@@ -290,6 +318,7 @@ def create_generation(
     response_model=list[GenerationRead],
     status_code=status.HTTP_202_ACCEPTED,
     tags=["generations"],
+    dependencies=[rate_limit_by_user("generations.run_workflow", limit=15, window_seconds=60, detail="工作流执行过于频繁，请稍后再试")],
 )
 def run_shot_workflow(
     shot_id: uuid.UUID,
@@ -417,12 +446,15 @@ def retry_generation(
     source = get_owned_generation(session, user, generation_id)
     if source.status != GenerationStatus.FAILED:
         raise HTTPException(status_code=409, detail="只有失败或已取消的任务可以重试")
-    active_generation = session.scalar(
-        select(Generation).where(
-            Generation.shot_id == source.shot_id,
-            Generation.status.in_([GenerationStatus.QUEUED, GenerationStatus.RUNNING]),
-        )
+    active_query = select(Generation).where(
+        Generation.shot_id == source.shot_id,
+        Generation.status.in_([GenerationStatus.QUEUED, GenerationStatus.RUNNING]),
     )
+    if source.node_id is not None:
+        active_query = active_query.where(Generation.node_id == source.node_id)
+    else:
+        active_query = active_query.where(Generation.node_id.is_(None))
+    active_generation = session.scalar(active_query)
     if active_generation is not None:
         raise HTTPException(status_code=409, detail="当前镜头已有生成任务正在处理")
     parameters = dict(source.parameters or {})
@@ -592,14 +624,34 @@ async def download_generation(
             headers={"Content-Disposition": f'attachment; filename="{filename_prefix}.{extension}"'},
         )
 
-    if urlsplit(source_url).scheme not in {"http", "https"}:
-        raise HTTPException(status_code=502, detail="Generation output URL is not downloadable")
+    current_url = _validate_outbound_download_url(source_url)
 
-    client = httpx.AsyncClient(timeout=httpx.Timeout(300, connect=10))
+    client = httpx.AsyncClient(timeout=httpx.Timeout(300, connect=10), follow_redirects=False)
+    upstream: httpx.Response | None = None
     try:
-        upstream = await client.send(client.build_request("GET", source_url), stream=True)
+        for _ in range(4):
+            upstream = await client.send(client.build_request("GET", current_url), stream=True)
+            if upstream.status_code in {301, 302, 303, 307, 308}:
+                location = upstream.headers.get("location")
+                await upstream.aclose()
+                upstream = None
+                if not location:
+                    raise HTTPException(status_code=502, detail="Generation output redirect is invalid")
+                current_url = _validate_outbound_download_url(urljoin(current_url, location))
+                continue
+            break
+        else:
+            raise HTTPException(status_code=502, detail="Too many redirects while fetching generation output")
+        assert upstream is not None
         upstream.raise_for_status()
+    except HTTPException:
+        if upstream is not None:
+            await upstream.aclose()
+        await client.aclose()
+        raise
     except httpx.HTTPError as exc:
+        if upstream is not None:
+            await upstream.aclose()
         await client.aclose()
         raise HTTPException(status_code=502, detail="Failed to fetch generation output") from exc
 
@@ -618,6 +670,41 @@ async def download_generation(
             await client.aclose()
 
     return StreamingResponse(stream_output(), media_type=media_type, headers=headers)
+
+
+def _is_public_ip(raw_ip: str) -> bool:
+    ip = ipaddress.ip_address(raw_ip)
+    return ip.is_global and not (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def _validate_outbound_download_url(url: str) -> str:
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise HTTPException(status_code=502, detail="Generation output URL is not downloadable")
+    if parsed.username is not None or parsed.password is not None:
+        raise HTTPException(status_code=502, detail="Generation output URL is not downloadable")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        addr_infos = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise HTTPException(status_code=502, detail="Generation output host is unreachable") from exc
+    if not addr_infos:
+        raise HTTPException(status_code=502, detail="Generation output URL is not downloadable")
+    for info in addr_infos:
+        host_ip = str(info[4][0]).split("%", 1)[0]
+        try:
+            if not _is_public_ip(host_ip):
+                raise HTTPException(status_code=502, detail="Generation output URL is not downloadable")
+        except ValueError as exc:
+            raise HTTPException(status_code=502, detail="Generation output URL is not downloadable") from exc
+    return url
 
 
 def _media_extension(media_type: str, kind: str) -> str:

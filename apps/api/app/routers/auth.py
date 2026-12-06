@@ -23,6 +23,7 @@ from ..db_models import AuthSession, Project, User, UserIdentity
 from ..deps import DatabaseSession
 from ..google_identity import GoogleIdentityError
 from ..google_identity import verify_google_id_token as default_verify_google_id_token
+from ..rate_limit import rate_limit_by_ip
 from ..schemas import AuthGoogleCredential, AuthLogin, AuthRegister, UserRead
 
 settings = get_settings()
@@ -40,6 +41,7 @@ def _verify_google_token(credential: str, client_id: str):
     "/register",
     response_model=UserRead,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[rate_limit_by_ip("auth.register", limit=5, window_seconds=300, detail="注册过于频繁，请稍后再试")],
 )
 def register_user(
     payload: AuthRegister,
@@ -74,7 +76,11 @@ def register_user(
     return user
 
 
-@router.post("/login", response_model=UserRead)
+@router.post(
+    "/login",
+    response_model=UserRead,
+    dependencies=[rate_limit_by_ip("auth.login", limit=10, window_seconds=60, detail="登录尝试过于频繁，请稍后再试")],
+)
 def login_user(payload: AuthLogin, response: Response, session: DatabaseSession) -> User:
     user = session.scalar(select(User).where(User.email == normalize_email(payload.email)))
     if user is None or not user.is_active or not verify_password(payload.password, user.password_hash):
@@ -85,7 +91,11 @@ def login_user(payload: AuthLogin, response: Response, session: DatabaseSession)
     return user
 
 
-@router.post("/google", response_model=UserRead)
+@router.post(
+    "/google",
+    response_model=UserRead,
+    dependencies=[rate_limit_by_ip("auth.google", limit=10, window_seconds=60, detail="登录尝试过于频繁，请稍后再试")],
+)
 def login_with_google(
     payload: AuthGoogleCredential,
     response: Response,

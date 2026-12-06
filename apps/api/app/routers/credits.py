@@ -14,6 +14,7 @@ from ..credits_service import (
 )
 from ..db_models import CreditTransaction, UserWallet
 from ..deps import DatabaseSession
+from ..rate_limit import rate_limit_by_user
 from ..schemas import (
     CreditCardCodeRead,
     CreditEstimateRequest,
@@ -98,6 +99,7 @@ def list_credit_transactions(
 @router.post(
     "/api/credits/redeem",
     response_model=CreditRedeemResponse,
+    dependencies=[rate_limit_by_user("credits.redeem", limit=10, window_seconds=60, detail="卡密兑换过于频繁，请稍后再试")],
 )
 def redeem_credit_code(
     payload: CreditRedeemRequest,

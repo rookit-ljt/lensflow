@@ -1,4 +1,4 @@
-import { useMemo, useRef, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   ArrowUp,
   Braces,
@@ -147,6 +147,17 @@ export function NodeComposer({
   onCreditsOpenChange,
 }: NodeComposerProps) {
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    setConfirmDelete(false);
+  }, [node.id]);
+
+  useEffect(() => {
+    if (!confirmDelete) return;
+    const timer = window.setTimeout(() => setConfirmDelete(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmDelete]);
   const config = node.data.config;
   const mode = creationMode(config);
   const definition = mode ? creationModes[mode] : null;
@@ -390,12 +401,27 @@ export function NodeComposer({
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button type="button" variant="ghost" size="icon-sm" disabled={busy} aria-label="删除当前节点" onClick={onDelete} />
+                <Button
+                  type="button"
+                  variant={confirmDelete ? "destructive" : "ghost"}
+                  size={confirmDelete ? "sm" : "icon-sm"}
+                  disabled={busy}
+                  aria-label={confirmDelete ? "确认删除当前节点" : "删除当前节点"}
+                  onClick={() => {
+                    if (!confirmDelete) {
+                      setConfirmDelete(true);
+                      return;
+                    }
+                    setConfirmDelete(false);
+                    onDelete();
+                  }}
+                />
               }
             >
               <Trash2 />
+              {confirmDelete ? <span>确认删除</span> : null}
             </TooltipTrigger>
-            <TooltipContent>删除当前节点</TooltipContent>
+            <TooltipContent>{confirmDelete ? "再次点击将删除节点与连线" : "删除当前节点"}</TooltipContent>
           </Tooltip>
         </div>
       </header>
@@ -504,7 +530,11 @@ export function NodeComposer({
                   <div
                     className={`composer-context-card composer-context-card--${context.kind}`}
                     key={context.nodeId}
-                    title={context.text ?? context.title}
+                    title={
+                      context.source === "upload"
+                        ? context.text ?? context.title
+                        : `${context.text ?? context.title}（来自画布连线，删除对应连线可移除）`
+                    }
                   >
                     {context.kind === "image" && context.imageUrl ? (
                       <img src={context.imageUrl} alt={`引用图片 ${index + 1}`} draggable={false} />
@@ -846,10 +876,10 @@ export function NodeComposer({
                     onClick={() => onCreditsOpenChange?.(true)}
                     className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors ${
                       wallet && wallet.balance < nodeCost
-                        ? "bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25"
+                        ? "bg-[var(--color-error-soft)] text-[var(--color-error)] border border-[var(--color-error)]"
                         : nodeCost === 0
-                          ? "bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 hover:bg-emerald-500/20"
-                          : "bg-amber-500/10 text-amber-300 border border-amber-500/20 hover:bg-amber-500/20"
+                          ? "bg-[var(--color-success-soft)] text-[var(--color-success)] border border-[var(--color-rule)]"
+                          : "bg-[var(--color-warn-soft)] text-[var(--umber)] border border-[var(--color-rule)]"
                     }`}
                     title={
                       nodeCost === 0
@@ -859,10 +889,10 @@ export function NodeComposer({
                           : `预计消耗 ${nodeCost} 积分（当前可用 ${wallet?.balance ?? "-"} 积分），点击查看积分中心`
                     }
                   >
-                    <Coins className="w-3.5 h-3.5 text-amber-400" />
+                    <Coins className="w-3.5 h-3.5 text-[var(--color-accent)]" />
                     <span>{nodeCost > 0 ? `${nodeCost} 积分` : "免积分"}</span>
                     {wallet && wallet.balance < nodeCost ? (
-                      <span className="text-[10px] text-rose-400 font-bold ml-0.5">不足</span>
+                      <span className="text-xs text-[var(--color-error)] font-bold ml-0.5">不足</span>
                     ) : null}
                   </button>
                 )}

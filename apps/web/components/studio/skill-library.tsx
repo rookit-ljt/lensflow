@@ -4,7 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   ExternalLink,
+  Plus,
   Search,
+  Star,
+  Trash2,
   Wrench,
   X,
 } from "lucide-react";
@@ -12,6 +15,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import type { AgentSkill } from "@/lib/api";
 import { generateUUID } from "@/lib/utils";
 
@@ -55,12 +59,30 @@ export function SkillLibrary({ open, skills, selectedSkillId, onClose, onSelect 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [instruction, setInstruction] = useState("");
+  const [createError, setCreateError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setCustomSkills(readStorage<ChatSkill[]>(customStorageKey, []));
     setFavorites(readStorage<string[]>(favoriteStorageKey, []));
+    setCreateError(null);
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      if (showCreate) {
+        setShowCreate(false);
+        setCreateError(null);
+        return;
+      }
+      onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose, open, showCreate]);
 
   const allSkills = useMemo(() => [...skills.map(toChatSkill), ...customSkills], [customSkills, skills]);
   const visibleSkills = useMemo(() => {
@@ -85,12 +107,20 @@ export function SkillLibrary({ open, skills, selectedSkillId, onClose, onSelect 
   const createSkill = () => {
     const trimmedName = name.trim();
     const trimmedInstruction = instruction.trim();
-    if (!trimmedName || !trimmedInstruction) return;
+    if (!trimmedName) {
+      setCreateError("请填写 Skill 名称");
+      return;
+    }
+    if (!trimmedInstruction) {
+      setCreateError("请填写执行规则 / 提示词说明");
+      return;
+    }
+    setCreateError(null);
     const id = `custom-${generateUUID()}`;
     const next: ChatSkill = {
       id,
       name: trimmedName,
-      slug: `/${trimmedName.toLocaleLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "-").replace(/^-|-$/g, "")}`,
+      slug: `/${trimmedName.toLocaleLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "-").replace(/^-|-$/g, "") || "custom"}`,
       description: description.trim() || "我的自定义创作 Skill",
       category: "我的",
       tags: ["自定义"],
@@ -113,20 +143,85 @@ export function SkillLibrary({ open, skills, selectedSkillId, onClose, onSelect 
     onSelect(next);
   };
 
+  const deleteCustomSkill = (skill: ChatSkill) => {
+    const nextSkills = customSkills.filter((item) => item.id !== skill.id);
+    setCustomSkills(nextSkills);
+    window.localStorage.setItem(customStorageKey, JSON.stringify(nextSkills));
+    if (selectedSkillId === skill.id) {
+      onSelect(null);
+    }
+  };
+
   if (!open) return null;
 
   return (
     <section className="skill-library" aria-label="Skill 库">
       <header className="skill-library__header">
-        <div><span className="skill-library__eyebrow">AGENT</span><h2>Skill</h2></div>
+        <div><h2>Agent Skill</h2></div>
         <div className="skill-library__header-actions">
+          <Button
+            type="button"
+            variant={showCreate ? "secondary" : "outline"}
+            size="sm"
+            onClick={() => {
+              setCreateError(null);
+              setShowCreate((current) => !current);
+            }}
+          >
+            <Plus />{showCreate ? "取消新建" : "新建"}
+          </Button>
           <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label="关闭"><X /></Button>
         </div>
       </header>
 
+      {showCreate ? (
+        <div className="skill-library__create" aria-label="新建自定义 Skill">
+          <Input
+            value={name}
+            onChange={(event) => {
+              setName(event.target.value);
+              if (createError) setCreateError(null);
+            }}
+            placeholder="Skill 名称（如：赛博霓虹分镜师）"
+            aria-label="Skill 名称"
+          />
+          <Input
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            placeholder="一句话简介（可选）"
+            aria-label="Skill 简介"
+          />
+          <Textarea
+            rows={3}
+            value={instruction}
+            onChange={(event) => {
+              setInstruction(event.target.value);
+              if (createError) setCreateError(null);
+            }}
+            placeholder="输入注入给 Agent 的系统规则 / 创作偏好（必填）"
+            aria-label="Skill 执行规则"
+          />
+          {createError ? <p className="skill-library__create-error" role="alert">{createError}</p> : null}
+          <div className="skill-library__create-actions">
+            <Button type="button" size="sm" onClick={createSkill}>保存并启用</Button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="skill-library__toolbar">
-        <nav className="skill-library__tabs" aria-label="Skill 分类">
-          <button type="button" className="is-active">推荐</button>
+        <nav className="skill-library__tabs" role="tablist" aria-label="Skill 分类">
+          {(["通用", "收藏", "我的"] as const).map((item) => (
+            <button
+              key={item}
+              type="button"
+              role="tab"
+              aria-selected={tab === item}
+              className={tab === item ? "is-active" : undefined}
+              onClick={() => setTab(item)}
+            >
+              {item}
+            </button>
+          ))}
         </nav>
         <label className="skill-library__search"><Search /><Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索 Skill" /></label>
       </div>
@@ -144,11 +239,32 @@ export function SkillLibrary({ open, skills, selectedSkillId, onClose, onSelect 
               <div className="skill-library__item-actions">
                 {selected ? <Badge className="skill-library__selected-badge"><Check />已启用</Badge> : null}
                 {skill.stars ? <Badge variant="outline">★ {skill.stars}</Badge> : null}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={favorite ? `取消收藏 ${skill.name}` : `收藏 ${skill.name}`}
+                  aria-pressed={favorite}
+                  onClick={() => toggleFavorite(skill)}
+                >
+                  <Star className={favorite ? "fill-current text-[var(--color-accent)]" : undefined} />
+                </Button>
+                {skill.origin === "custom" ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={`删除自定义 Skill ${skill.name}`}
+                    onClick={() => deleteCustomSkill(skill)}
+                  >
+                    <Trash2 />
+                  </Button>
+                ) : null}
                 {skill.source_url ? <a href={skill.source_url} target="_blank" rel="noreferrer" aria-label="查看来源"><ExternalLink /></a> : null}
               </div>
             </article>
           );
-        }) : <div className="skill-library__empty"><Wrench /><strong>还没有匹配的 Skill</strong><span>尝试搜索“分镜”“首尾帧”或创建自己的 Skill。</span></div>}
+        }) : <div className="skill-library__empty"><Wrench /><strong>还没有匹配的 Skill</strong><span>尝试搜索“分镜”“首尾帧”或点击右上角“新建”创建自己的 Skill。</span></div>}
       </div>
     </section>
   );

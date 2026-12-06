@@ -31,6 +31,7 @@ from ..credits_service import (
     InsufficientCreditsError,
     calculate_agent_run_cost,
     freeze_credits,
+    refund_credits,
 )
 from ..database import SessionLocal
 from ..db_models import (
@@ -52,6 +53,7 @@ from ..deps import (
     get_owned_run,
     get_owned_thread,
 )
+from ..rate_limit import rate_limit_by_user
 from ..routers.generations import enqueue_approved_generations
 from ..schemas import (
     AgentApprovalDecision,
@@ -224,6 +226,7 @@ def get_pending_agent_interrupt(
     "/api/agent/threads/{thread_id}/runs",
     response_model=AgentRunRead,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[rate_limit_by_user("agent.runs", limit=20, window_seconds=60, detail="Agent 对话请求过于频繁，请稍后再试")],
 )
 def create_agent_run(
     thread_id: uuid.UUID,
@@ -349,6 +352,16 @@ def cancel_agent_run(
         if interrupt.status == AgentInterruptStatus.PENDING:
             interrupt.status = AgentInterruptStatus.CANCELLED
             interrupt.resolved_at = datetime.now(UTC)
+    agent_cost = calculate_agent_run_cost(settings.agent_provider)
+    if agent_cost > 0:
+        refund_credits(
+            session=session,
+            user_id=user.id,
+            amount=agent_cost,
+            biz_type="agent_run",
+            biz_id=str(run.id),
+            description="Chat Agent 已取消，预扣积分已返还",
+        )
     append_agent_event(session, run, "run.cancelled", {"status": "cancelled"})
     session.commit()
     session.refresh(run)

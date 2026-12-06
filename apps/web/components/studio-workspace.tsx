@@ -22,6 +22,7 @@ import {
   RefreshCw,
   Redo2,
   Undo2,
+  X,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 
@@ -789,6 +790,35 @@ export function StudioWorkspace({ currentUser, projectId, onLogout }: StudioWork
       canRedo: targetIndex < canvasHistoryRef.current.length - 1,
     });
   }, [setEdges, setNodes]);
+
+  useEffect(() => {
+    if (!selectedShot || !workflowReady) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || (!event.metaKey && !event.ctrlKey)) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (
+        target
+        && (
+          target.tagName === "INPUT"
+          || target.tagName === "TEXTAREA"
+          || target.tagName === "SELECT"
+          || target.isContentEditable
+        )
+      ) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === "z") {
+        event.preventDefault();
+        restoreCanvasHistory(event.shiftKey ? 1 : -1);
+      } else if (key === "y" && !event.shiftKey) {
+        event.preventDefault();
+        restoreCanvasHistory(1);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [restoreCanvasHistory, selectedShot, workflowReady]);
 
   useEffect(() => {
     const element = flowWrapRef.current;
@@ -1627,6 +1657,23 @@ export function StudioWorkspace({ currentUser, projectId, onLogout }: StudioWork
         }}
       />
 
+      {project && error ? (
+        <Alert variant="destructive" className="studio-error-banner" role="alert">
+          <CircleAlert />
+          <AlertDescription>{error}</AlertDescription>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            className="studio-error-banner__close"
+            aria-label="关闭错误提示"
+            onClick={() => setError(null)}
+          >
+            <X />
+          </Button>
+        </Alert>
+      ) : null}
+
       {!project ? (
         <section className="workspace-gate">
           <Card className="workspace-gate__card">
@@ -1721,7 +1768,7 @@ export function StudioWorkspace({ currentUser, projectId, onLogout }: StudioWork
             <>
               <section className="canvas-stage" aria-label="工作流画布">
                 <div className="canvas-toolbar">
-                  <div><span className="kicker">SHOT {String(selectedShot.sequence_number).padStart(2, "0")} / DATABASE WORKFLOW</span><h1>{selectedShot.title}</h1></div>
+                  <div><h1>镜头 {String(selectedShot.sequence_number).padStart(2, "0")}：{selectedShot.title}</h1></div>
                   <div className="canvas-toolbar__tools">
                     <div className="canvas-history-tools" aria-label="画布历史操作">
                       <Button type="button" variant="ghost" size="icon-sm" onClick={() => restoreCanvasHistory(-1)} disabled={!historyState.canUndo} aria-label="撤销画布操作" title="撤销">
@@ -1735,8 +1782,32 @@ export function StudioWorkspace({ currentUser, projectId, onLogout }: StudioWork
                   </div>
                 </div>
                 <div ref={flowWrapRef} className="flow-wrap">
+                  <div className="canvas-history-pill" role="toolbar" aria-label="画布撤销与重做">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => restoreCanvasHistory(-1)}
+                      disabled={!historyState.canUndo}
+                      aria-label="撤销画布操作"
+                      title="撤销 (Ctrl/Cmd+Z)"
+                    >
+                      <Undo2 />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => restoreCanvasHistory(1)}
+                      disabled={!historyState.canRedo}
+                      aria-label="重做画布操作"
+                      title="重做 (Ctrl/Cmd+Shift+Z)"
+                    >
+                      <Redo2 />
+                    </Button>
+                  </div>
                   <div className="canvas-toolbelt" aria-label="添加工作流节点">
-                    <span>ADD NODE</span>
+                    <span>添加节点</span>
                     <Button type="button" variant="secondary" size="sm" onClick={addCanvasNode}>
                       <Plus />空白节点
                     </Button>
@@ -1764,9 +1835,15 @@ export function StudioWorkspace({ currentUser, projectId, onLogout }: StudioWork
                       maxZoom={1.45}
                       proOptions={{ hideAttribution: true }}
                     >
-                      <Background variant={BackgroundVariant.Dots} gap={22} size={0.8} color="#39393c" />
+                      <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--grid-bar)" />
                       <Controls />
-                      <MiniMap pannable zoomable nodeColor={(node) => (node.data as StudioNodeData).stage === "done" ? "#65bdc2" : "#617c8f"} />
+                      <MiniMap
+                        pannable
+                        zoomable
+                        bgColor="var(--color-paper-2)"
+                        maskColor="rgba(9, 10, 15, 0.72)"
+                        nodeColor={(node) => (node.data as StudioNodeData).stage === "done" ? "var(--color-accent)" : "var(--lane-1)"}
+                      />
                     </ReactFlow>
                   </StudioNodeActionsContext.Provider>
                   {selectedNodeId && selectedNode && selectedNode.data.kind === "generator" ? (

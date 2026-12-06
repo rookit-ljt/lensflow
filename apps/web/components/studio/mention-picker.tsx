@@ -215,7 +215,11 @@ export function MentionPicker({
             </button>
           ))}
           {filteredOptions.length === 0 ? <div className="mention-picker__empty">当前镜头暂无匹配的可引用内容</div> : null}
-          <div className="mention-picker__footer">↑↓ 选择 · Enter 引用 · Esc 关闭</div>
+          <div className="mention-picker__footer">
+            <span><kbd>↑↓</kbd> 选择</span>
+            <span><kbd>Enter</kbd> 引用</span>
+            <span><kbd>Esc</kbd> 关闭</span>
+          </div>
         </div>,
         document.body,
       ) : null}
